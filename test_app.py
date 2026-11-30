@@ -2309,6 +2309,48 @@ class DashboardCacheTests(unittest.TestCase):
         _, preview, _ = dashboard_data(dataset, None)
         self.assertEqual(len(preview), PREVIEW_ROW_LIMIT)
 
+    def test_comment_columns_not_grouped_and_show_actual_values(self):
+        from types import SimpleNamespace
+        import pandas as pd
+        from app import group_question_columns, dashboard_data
+
+        records = [
+            {
+                "Comments": "Note A",
+                "Comments.1": "Surgery estimated",
+                "comments_2": "Carboplatin 400mg",
+                "additional_comments": "Chewing tobacco",
+                "additional_comments_1": "Tumor stage missing",
+            },
+            {
+                "Comments": "Note B",
+                "Comments.1": None,
+                "comments_2": "AC dosage",
+                "additional_comments": None,
+                "additional_comments_1": "Normal",
+            },
+        ]
+        cols = list(records[0].keys())
+        groups = group_question_columns(pd.DataFrame(records))
+        for col in cols:
+            self.assertEqual(groups[col], [col])
+
+        dataset = SimpleNamespace(
+            id=100,
+            study_name="Comment Test",
+            filename="comment.csv",
+            column_names=cols,
+            records=records,
+            original_headers=None,
+            clean_columns=None,
+        )
+        charts, _, _ = dashboard_data(dataset, None)
+        by_name = {c["name"]: c for c in charts}
+        self.assertFalse(by_name["Comments.1"]["is_subcolumn"])
+        self.assertIn("Surgery estimated", by_name["Comments.1"]["variants"][0]["labels"])
+        self.assertIn("Carboplatin 400mg", by_name["comments_2"]["variants"][0]["labels"])
+        self.assertIn("Tumor stage missing", by_name["additional_comments_1"]["variants"][0]["labels"])
+
 
 if __name__ == "__main__":
     unittest.main()

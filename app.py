@@ -45,7 +45,7 @@ db = SQLAlchemy(app)
 # Schema version for StudyDataset.charts_cache.
 # Bump this number whenever chart-building, grouping, or caching structures change
 # so stale cached entries are automatically invalidated and rebuilt on next load.
-_SCHEMA_VERSION = 2  # bumped: pids stripped from chart variants (stored separately)
+_SCHEMA_VERSION = 3  # bumped: exclude comment columns from multi-response grouping
 
 # Maximum rows included in dashboard data preview payload to prevent DOM bloating
 PREVIEW_ROW_LIMIT = 200
@@ -775,6 +775,16 @@ def _is_date_like_column_name(name):
     return any(kw in lower for kw in date_hints)
 
 
+def _is_non_multiresponse_column_name(name):
+    """Return True for date or free-text comment fields that must not be grouped.
+
+    Columns like 'Comments.1', 'comments_2', 'additional_comments_1' are
+    independent free-text columns repeated across CRFs, not check-all-that-apply
+    options, so their actual values should be charted individually.
+    """
+    return _is_date_like_column_name(name) or "comment" in str(name).lower()
+
+
 def group_question_columns(df):
     columns = list(df.columns) if hasattr(df, "columns") else list(df)
     eligible_columns = [
@@ -788,9 +798,9 @@ def group_question_columns(df):
     for column in eligible_columns:
         stem, code, delimiter = extract_option_match(column)
         if stem is not None:
-            # Skip date-like columns — 'Date of biopsy 1' ends in 1 but is not
-            # a multi-response checkbox option.
-            if _is_date_like_column_name(column):
+            # Skip date-like and comment columns — e.g. 'Date of biopsy 1' or
+            # 'Comments.1' / 'comments_2' are independent fields, not checkbox options.
+            if _is_non_multiresponse_column_name(column):
                 continue
             options_by_stem.setdefault(stem.casefold(), []).append(
                 (column, stem, code, delimiter)
@@ -821,8 +831,8 @@ def group_question_columns(df):
     for column in eligible_columns:
         if column in subcolumn_to_group:
             continue
-        # Date columns are never multi-response options
-        if _is_date_like_column_name(column):
+        # Date and comment columns are never multi-response options
+        if _is_non_multiresponse_column_name(column):
             continue
         col_str = str(column)
         m = choice_pattern.match(col_str) or slug_choice_pattern.match(col_str)
