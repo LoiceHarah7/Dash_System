@@ -729,6 +729,89 @@
     </div>{# end tracking-body #}
   </section>
 
+  {# ── Cross-Column Completeness Summary Card ─────────────────────── #}
+  <section class="completeness-section" id="cross-completeness-section">
+    <div class="section-heading">
+      <div>
+        <p class="eyebrow">DATA COMPLETENESS</p>
+        <h2>Cross-Column Completeness</h2>
+      </div>
+      <span class="muted">Intersection of up to 3 columns per unique PID</span>
+    </div>
+
+    {% if cross_completeness %}
+      {% set comp_pct = (cross_completeness.complete_pids / cross_completeness.total_pids * 100) if cross_completeness.total_pids else 0 %}
+      <div class="completeness-result-card"
+           id="completeness-result-card"
+           role="button"
+           tabindex="0"
+           data-pids='{{ cross_completeness.pids | tojson }}'
+           data-label="Complete across: {{ cross_completeness.labels | join(' + ') }}"
+           title="Click to view the {{ cross_completeness.complete_pids }} matching PIDs">
+        <div class="completeness-result-main">
+          <div>
+            <p class="completeness-result-title">Participants with complete data across selected columns</p>
+            <div class="completeness-big-row">
+              <strong class="completeness-big-number">{{ "{:,}".format(cross_completeness.complete_pids) }}</strong>
+              <span class="completeness-subtitle">
+                out of {{ "{:,}".format(cross_completeness.total_pids) }} total participants ({{ "%.1f"|format(comp_pct) }}%)
+              </span>
+            </div>
+            <div class="completeness-badges">
+              {% for lbl in cross_completeness.labels %}
+                <span class="completeness-col-badge">{{ lbl }}</span>
+              {% endfor %}
+            </div>
+          </div>
+          <div class="completeness-result-actions">
+            <span class="completeness-click-hint">Click card to view PIDs →</span>
+            <a class="button small" href="{{ url_for('dashboard', dataset_id=dataset.id) }}" onclick="event.stopPropagation();">Edit Selection</a>
+          </div>
+        </div>
+      </div>
+    {% else %}
+      <div class="completeness-selector-card">
+        <p class="muted" style="margin-top:0;margin-bottom:12px;">
+          Select up to 3 columns to see how many participants have data filled in across all of them.
+        </p>
+        <form id="completeness-form" method="get" action="{{ url_for('dashboard', dataset_id=dataset.id) }}">
+          {% set default_pid = dataset.count_once_pid_column or pid_column %}
+          <div class="completeness-form-grid">
+            <div>
+              <label class="field-label" for="completeness-col-1">Column 1 (PID Column)</label>
+              <select id="completeness-col-1" name="completeness_col1" required>
+                {% for col in all_columns %}
+                  <option value="{{ col }}"{% if col == default_pid %} selected{% endif %}>{{ col }}</option>
+                {% endfor %}
+              </select>
+            </div>
+            <div>
+              <label class="field-label" for="completeness-col-2">Column 2 (optional)</label>
+              <select id="completeness-col-2" name="completeness_col2">
+                <option value="">— Select second column —</option>
+                {% for col in all_columns %}
+                  <option value="{{ col }}">{{ col }}</option>
+                {% endfor %}
+              </select>
+            </div>
+            <div>
+              <label class="field-label" for="completeness-col-3">Column 3 (optional)</label>
+              <select id="completeness-col-3" name="completeness_col3">
+                <option value="">— Select third column —</option>
+                {% for col in all_columns %}
+                  <option value="{{ col }}">{{ col }}</option>
+                {% endfor %}
+              </select>
+            </div>
+          </div>
+          <div style="margin-top:12px;">
+            <button type="submit" class="button primary">Calculate</button>
+          </div>
+        </form>
+      </div>
+    {% endif %}
+  </section>
+
   <section class="charts-section">
     <div class="section-heading"><div><p class="eyebrow">AUTOMATIC ANALYSIS</p><h2>Explore your data</h2></div><span class="muted" id="charts-header-count">{{ grouped_chart_count }} categories · one recommended chart per question</span></div>
     {% if charts %}

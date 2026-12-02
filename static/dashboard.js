@@ -526,3 +526,47 @@ window.navigateToPidRow = navigateToPidRow;
     if (e.target === modal) modal.close();
   });
 })();
+
+/* ===== Cross-Column Completeness Card & Form ===== */
+(function initCrossCompleteness() {
+  const form = document.getElementById("completeness-form");
+  if (form) {
+    form.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const c1 = document.getElementById("completeness-col-1")?.value || "";
+      const c2 = document.getElementById("completeness-col-2")?.value || "";
+      const c3 = document.getElementById("completeness-col-3")?.value || "";
+      const cols = [];
+      [c1, c2, c3].forEach((c) => {
+        if (c && !cols.includes(c)) cols.push(c);
+      });
+      if (!cols.length) return;
+      const url = new URL(form.action, window.location.origin);
+      url.searchParams.set("completeness_columns", cols.join(","));
+      window.location.href = url.toString();
+    });
+  }
+
+  const card = document.getElementById("completeness-result-card");
+  if (card) {
+    const openModal = () => {
+      let pids = [];
+      try {
+        pids = JSON.parse(card.dataset.pids || "[]");
+      } catch (_) {
+        pids = [];
+      }
+      const label = card.dataset.label || "Complete PIDs";
+      if (typeof window.showPidsModal === "function") {
+        window.showPidsModal("Cross-Column Completeness", label, pids);
+      }
+    };
+    card.addEventListener("click", openModal);
+    card.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        openModal();
+      }
+    });
+  }
+})();

@@ -2634,5 +2634,75 @@ class ReloadCodebookTests(unittest.TestCase):
                 self.assertEqual(counts, {"Female": 1, "Male": 1})
 
 
+class CrossColumnCompletenessTests(unittest.TestCase):
+    """Tests Cross-Column Completeness helper, route, URL persistence, and caching."""
+
+    def setUp(self):
+        from app import app, db
+        self.app = app
+        self.db = db
+        app.config["TESTING"] = True
+        app.config["SQLALCHEMY_DATABASE_URI"] = "sqlite:///:memory:"
+        self.client = app.test_client()
+        with app.app_context():
+            db.create_all()
+
+    def tearDown(self):
+        with self.app.app_context():
+            self.db.session.remove()
+            self.db.drop_all()
+
+    def test_cross_column_completeness_intersection_and_validation(self):
+        with self.app.test_client() as client:
+            data_csv = (
+                b"PID,Sex,Worst_Dx,Extra\n"
+                b"P1,Female,5,x\n"
+                b"P1,Female,5,y\n"
+                b"P2,Male,,z\n"
+                b"P3,Female,2,w\n"
+                b"P4,,1,q\n"
+            )
+            res = client.post(
+                "/upload",
+                data={
+                    "study_name": "Completeness Study",
+                    "clean_mode": "first_three",
+                    "file": (io.BytesIO(data_csv), "comp.csv"),
+                },
+                content_type="multipart/form-data",
+                follow_redirects=True,
+            )
+            self.assertEqual(res.status_code, 200)
+
+            with self.app.app_context():
+                from app import compute_cross_column_completeness
+                ds = StudyDataset.query.filter_by(study_name="Completeness Study").first()
+                ds_id = ds.id
+
+                # Invalid: >3 columns, empty, or non-PID first column
+                self.assertIsNone(compute_cross_column_completeness(ds, []))
+                self.assertIsNone(compute_cross_column_completeness(ds, ["PID", "Sex", "Worst_Dx", "Extra"]))
+                self.assertIsNone(compute_cross_column_completeness(ds, ["Sex", "Worst_Dx"]))
+
+                # Valid: P1 (counted once!) and P3 have both Sex and Worst_Dx
+                out = compute_cross_column_completeness(ds, ["PID", "Sex", "Worst_Dx"])
+                self.assertEqual(out["total_pids"], 4)
+                self.assertEqual(out["complete_pids"], 2)
+                self.assertEqual(out["pids"], ["P1", "P3"])
+
+            # Dashboard URL query parameter persists selection and updates cache
+            page = client.get(f"/studies/{ds_id}?completeness_columns=PID,Sex,Worst_Dx")
+            self.assertEqual(page.status_code, 200)
+            html = page.get_data(as_text=True)
+            self.assertIn("Participants with complete data across selected columns", html)
+            self.assertIn("out of 4 total participants (50.0%)", html)
+            self.assertIn('["P1", "P3"]', html)
+
+            with self.app.app_context():
+                ds = db.session.get(StudyDataset, ds_id)
+                self.assertEqual(ds.charts_cache.get("_completeness_columns"), ["PID", "Sex", "Worst_Dx"])
+                self.assertEqual(ds.charts_cache["cross_completeness"]["complete_pids"], 2)
+
+
 if __name__ == "__main__":
     unittest.main()

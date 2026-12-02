@@ -3136,6 +3136,58 @@ def category_pids(dataset_id):
     return jsonify({"pids": []})
 
 
+def compute_cross_column_completeness(dataset, selected_columns):
+    """Return intersection count and distinct PIDs filled across all *selected_columns*."""
+    if not selected_columns or len(selected_columns) > 3:
+        return None
+
+    col_names = list(dataset.column_names or [])
+    col_set = set(col_names)
+    if any(c not in col_set for c in selected_columns):
+        return None
+
+    valid_pid_cols = set(detect_pid_columns(col_names))
+    if getattr(dataset, "count_once_pid_column", None):
+        valid_pid_cols.add(dataset.count_once_pid_column)
+    if selected_columns[0] not in valid_pid_cols:
+        return None
+
+    frame = pd.DataFrame(dataset.records or [], columns=col_names)
+    if frame.empty:
+        orig = getattr(dataset, "original_headers", None) or {}
+        return {
+            "selected_columns": list(selected_columns),
+            "total_pids": 0,
+            "complete_pids": 0,
+            "pids": [],
+            "labels": [orig.get(c, c) for c in selected_columns],
+        }
+
+    row_pids = extract_row_pids(frame, [selected_columns[0]]).astype(str).str.strip()
+    _blank_sentinels = {"", "nan", "none", "null", "na", "n/a"}
+    valid_pid_mask = (
+        ~row_pids.str.lower().isin(_blank_sentinels)
+        & ~row_pids.str.lower().str.startswith("row ")
+    )
+    total_pids = row_pids[valid_pid_mask].nunique()
+
+    combined_mask = valid_pid_mask.copy()
+    for col in selected_columns[1:]:
+        col_series = frame[col]
+        col_mask = col_series.notna() & ~col_series.astype(str).str.strip().str.lower().isin(_blank_sentinels)
+        combined_mask = combined_mask & col_mask
+
+    pids_with_all = sorted(set(row_pids[combined_mask].tolist()))
+    orig = getattr(dataset, "original_headers", None) or {}
+    return {
+        "selected_columns": list(selected_columns),
+        "total_pids": int(total_pids),
+        "complete_pids": len(pids_with_all),
+        "pids": pids_with_all,
+        "labels": [orig.get(c, c) for c in selected_columns],
+    }
+
+
 @app.route("/studies/<int:dataset_id>")
 def dashboard(dataset_id):
     """Render the study dashboard.
@@ -3153,6 +3205,25 @@ def dashboard(dataset_id):
     codebook = db.session.get(StudyCodebook, dataset.id)
     codebook_data = codebook.variables if codebook else None
     count_once_columns = sorted(get_count_once_columns(dataset.id))
+
+    raw_comp_cols = (request.args.get("completeness_columns") or "").strip()
+    if raw_comp_cols:
+        selected_comp_cols = [c.strip() for c in raw_comp_cols.split(",") if c.strip()]
+    else:
+        selected_comp_cols = [
+            c.strip()
+            for c in (
+                request.args.get("completeness_col1", ""),
+                request.args.get("completeness_col2", ""),
+                request.args.get("completeness_col3", ""),
+            )
+            if c.strip()
+        ]
+    # Deduplicate preserving order and enforce strict limit of 3 columns
+    selected_comp_cols = list(dict.fromkeys(selected_comp_cols))
+    if len(selected_comp_cols) > 3:
+        flash("You can select at most 3 columns for Cross-Column Completeness; truncated to 3.", "error")
+        selected_comp_cols = selected_comp_cols[:3]
 
     cache = dataset.charts_cache
     cache_valid = False
@@ -3192,6 +3263,23 @@ def dashboard(dataset_id):
         pid_sequence_gap_count = cache.get("pid_sequence_gap_count", 0)
         unique_participant_count = cache.get("unique_participant_count")
         unique_participant_pids = cache.get("unique_participant_pids")
+        if cache.get("_completeness_columns") == selected_comp_cols and "cross_completeness" in cache:
+            cross_completeness = cache.get("cross_completeness")
+        else:
+            cross_completeness = (
+                compute_cross_column_completeness(dataset, selected_comp_cols)
+                if selected_comp_cols else None
+            )
+            if selected_comp_cols and cross_completeness is None:
+                flash("The first column for Cross-Column Completeness must be a valid PID column.", "error")
+            updated_cache = dict(cache)
+            updated_cache["cross_completeness"] = cross_completeness
+            updated_cache["_completeness_columns"] = selected_comp_cols
+            dataset.charts_cache = updated_cache
+            try:
+                db.session.commit()
+            except SQLAlchemyError:
+                db.session.rollback()
     else:
         t0 = time.time()
         charts, preview, all_dataset_pids = dashboard_data(
@@ -3336,6 +3424,13 @@ def dashboard(dataset_id):
                 hashlib.md5(json.dumps(dataset.original_headers, sort_keys=True, default=str).encode()).hexdigest()
                 if dataset.original_headers else None
             )
+        cross_completeness = (
+            compute_cross_column_completeness(dataset, selected_comp_cols)
+            if selected_comp_cols else None
+        )
+        if selected_comp_cols and cross_completeness is None:
+            flash("The first column for Cross-Column Completeness must be a valid PID column.", "error")
+
         dataset.charts_cache = {
             "charts": _strip_pids_from_charts(charts),
             "pids_index": _pids_index_from_charts(charts),
@@ -3351,6 +3446,8 @@ def dashboard(dataset_id):
             "pid_sequence_gap_count": pid_sequence_gap_count,
             "unique_participant_count": unique_participant_count,
             "unique_participant_pids": unique_participant_pids,
+            "cross_completeness": cross_completeness,
+            "_completeness_columns": selected_comp_cols,
             "_schema_version": _SCHEMA_VERSION,
             "_records_len": len(dataset.records),
             "_codebook_hash": current_cb_hash,
@@ -3518,6 +3615,9 @@ def dashboard(dataset_id):
         hidden_columns=hidden_columns,
         visible_columns=visible_columns,
         count_once_columns=count_once_columns,
+        cross_completeness=cross_completeness,
+        completeness_columns=selected_comp_cols,
+        all_columns=list(dataset.column_names or []),
     )
 
 
