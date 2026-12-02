@@ -107,6 +107,22 @@ function renderColumnChoices(columns, displayNames) {
     firstThreeDisplay.classList.add("loaded");
   }
 
+  // 1b. Populate Count-Once PID Column Selector
+  const countOncePidSelect = document.getElementById("count_once_pid_column");
+  if (countOncePidSelect) {
+    const prevVal = countOncePidSelect.value;
+    countOncePidSelect.innerHTML = '<option value="">Auto-detect PID column</option>';
+    columns.forEach((col, idx) => {
+      const opt = document.createElement("option");
+      opt.value = col;
+      opt.textContent = labels[idx] && labels[idx] !== col ? `${labels[idx]} (${col})` : col;
+      countOncePidSelect.appendChild(opt);
+    });
+    if (prevVal && columns.includes(prevVal)) {
+      countOncePidSelect.value = prevVal;
+    }
+  }
+
   // 2. Populate Custom Columns with Selectable Check Icon
   if (customColsList) {
     customColsList.innerHTML = "";

@@ -2596,6 +2596,43 @@ class ReloadCodebookTests(unittest.TestCase):
                 counts = dict(zip(sex_ch["variants"][0]["labels"], sex_ch["variants"][0]["values"]))
                 self.assertEqual(counts, {"Female": 1, "Male": 1})
 
+    def test_upload_with_chosen_count_once_pid_column(self):
+        with self.app.test_client() as client:
+            data_csv = (
+                b"Participant_Code,Slide_ID,Sex\n"
+                b"SUBJ-1,S1,Female\n"
+                b"SUBJ-1,S2,Female\n"
+                b"SUBJ-2,S3,Male\n"
+            )
+            res = client.post(
+                "/upload",
+                data={
+                    "study_name": "Chosen Count Once PID",
+                    "clean_mode": "first_three",
+                    "count_once_pid_column": "Participant_Code",
+                    "file": (io.BytesIO(data_csv), "subj.csv"),
+                },
+                content_type="multipart/form-data",
+                follow_redirects=True,
+            )
+            self.assertEqual(res.status_code, 200)
+
+            with self.app.app_context():
+                ds = StudyDataset.query.filter_by(study_name="Chosen Count Once PID").first()
+                self.assertEqual(ds.count_once_pid_column, "Participant_Code")
+                ds_id = ds.id
+
+            client.post(
+                f"/studies/{ds_id}/count-once",
+                data={"column": "Sex", "count_once": "1"},
+                follow_redirects=True,
+            )
+            with self.app.app_context():
+                ds = db.session.get(StudyDataset, ds_id)
+                sex_ch = [c for c in ds.charts_cache["charts"] if (c.get("key") or c.get("name")) == "Sex"][0]
+                counts = dict(zip(sex_ch["variants"][0]["labels"], sex_ch["variants"][0]["values"]))
+                self.assertEqual(counts, {"Female": 1, "Male": 1})
+
 
 if __name__ == "__main__":
     unittest.main()

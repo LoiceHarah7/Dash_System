@@ -113,6 +113,8 @@ class StudyDataset(db.Model):
     charts_cache = db.Column(db.JSON, nullable=True)
     # Columns locked/hidden from dashboard display by an authorized user
     hidden_columns = db.Column(db.JSON, nullable=True)
+    # Optional column chosen at upload to act as the PID for "Count once per PID"
+    count_once_pid_column = db.Column(db.String(255), nullable=True)
 
 
 class StudyPidSelection(db.Model):
@@ -2048,10 +2050,14 @@ def dashboard_data(dataset, codebook=None, count_once_columns=None):
     coded_columns = set(codebook.get("coded_columns", []))
     id_columns = get_dataset_id_columns(dataset)
     row_pids = extract_row_pids(frame, id_columns)
-    true_pid_cols = detect_pid_columns(frame.columns)
-    count_pids = (
-        extract_row_pids(frame, [true_pid_cols[0]]) if true_pid_cols else row_pids
-    )
+    chosen_count_pid = getattr(dataset, "count_once_pid_column", None)
+    if chosen_count_pid and chosen_count_pid in frame.columns:
+        count_pids = extract_row_pids(frame, [chosen_count_pid])
+    else:
+        true_pid_cols = detect_pid_columns(frame.columns)
+        count_pids = (
+            extract_row_pids(frame, [true_pid_cols[0]]) if true_pid_cols else row_pids
+        )
     charts = []
 
     if not has_codebook:
@@ -2943,6 +2949,11 @@ def upload():
         else:
             clean_columns = None
 
+    raw_count_once_pid = request.form.get("count_once_pid_column", "").strip()
+    count_once_pid_column = (
+        raw_count_once_pid if raw_count_once_pid in cleaned.columns else None
+    )
+
     dataset = StudyDataset(
         study_name=study_name,
         filename=os.path.basename(file.filename),
@@ -2956,6 +2967,7 @@ def upload():
         clean_columns=clean_columns,
         clean_mode=clean_mode,
         original_headers=header_map,
+        count_once_pid_column=count_once_pid_column,
     )
     db.session.add(dataset)
     try:
@@ -4361,6 +4373,8 @@ with app.app_context():
                 conn.execute(text("ALTER TABLE study_dataset ADD COLUMN charts_cache JSON"))
             if "hidden_columns" not in existing_cols:
                 conn.execute(text("ALTER TABLE study_dataset ADD COLUMN hidden_columns JSON"))
+            if "count_once_pid_column" not in existing_cols:
+                conn.execute(text("ALTER TABLE study_dataset ADD COLUMN count_once_pid_column VARCHAR(255)"))
             # Clean up any orphan rows in child tables where dataset_id no longer exists
             conn.execute(text("DELETE FROM study_pid_selection WHERE dataset_id NOT IN (SELECT id FROM study_dataset)"))
             conn.execute(text("DELETE FROM study_codebook WHERE dataset_id NOT IN (SELECT id FROM study_dataset)"))
