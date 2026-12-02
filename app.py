@@ -45,7 +45,7 @@ db = SQLAlchemy(app)
 # Schema version for StudyDataset.charts_cache.
 # Bump this number whenever chart-building, grouping, or caching structures change
 # so stale cached entries are automatically invalidated and rebuilt on next load.
-_SCHEMA_VERSION = 8  # bumped: per-category PID deduplication for count_once
+_SCHEMA_VERSION = 9  # bumped: count_once dedupes on true PID column and normalized values
 
 # Maximum rows included in dashboard data preview payload to prevent DOM bloating
 PREVIEW_ROW_LIMIT = 200
@@ -1768,9 +1768,12 @@ def build_single_column_chart(
     description="",
     row_pids=None,
     count_once=False,
+    count_pids=None,
 ):
     if row_pids is None:
         row_pids = extract_row_pids(frame)
+    if count_pids is None:
+        count_pids = row_pids
     values = frame[column].dropna()
     # Strip string sentinel blanks that may survive after astype/csv round-trip
     _blank_sentinels = {"nan", "none", "null", "", "na", "n/a"}
@@ -1779,20 +1782,27 @@ def build_single_column_chart(
     if values.empty:
         return None
     if count_once:
-        aligned_pids = row_pids.loc[values.index].astype(str).str.strip()
-        value_str = values.astype(str).str.strip()
-        seen_by_value = {}
+        aligned_pids = count_pids.loc[values.index].astype(str).str.strip()
+        # Normalize BEFORE deduping so "female"/"Female"/"F" or "5"/"5.0" match
+        value_str = _normalize_yes_no_aliases(
+            values.astype(str).str.strip()
+        ).map(lambda v: str(normalize_code(v)).casefold())
+        seen = set()
         keep_mask = []
         for val, pid_val in zip(value_str, aligned_pids):
             pid_key = pid_val.casefold()
-            if not pid_key or pid_key in {"nan", "none", "null"}:
+            if (
+                not pid_key
+                or pid_key in {"nan", "none", "null"}
+                or pid_key.startswith("row ")
+            ):
                 keep_mask.append(True)
                 continue
-            seen_for_this_value = seen_by_value.setdefault(val, set())
-            if pid_key in seen_for_this_value:
+            key = (val, pid_key)
+            if key in seen:
                 keep_mask.append(False)
             else:
-                seen_for_this_value.add(pid_key)
+                seen.add(key)
                 keep_mask.append(True)
         values = values[keep_mask]
         if values.empty:
@@ -2038,6 +2048,10 @@ def dashboard_data(dataset, codebook=None, count_once_columns=None):
     coded_columns = set(codebook.get("coded_columns", []))
     id_columns = get_dataset_id_columns(dataset)
     row_pids = extract_row_pids(frame, id_columns)
+    true_pid_cols = detect_pid_columns(frame.columns)
+    count_pids = (
+        extract_row_pids(frame, [true_pid_cols[0]]) if true_pid_cols else row_pids
+    )
     charts = []
 
     if not has_codebook:
@@ -2188,6 +2202,7 @@ def dashboard_data(dataset, codebook=None, count_once_columns=None):
                         description="Raw question column",
                         row_pids=row_pids,
                         count_once=(question_name in count_once_set),
+                        count_pids=count_pids,
                     )
                     if base_chart:
                         base_chart["is_grouped"] = False
@@ -2207,6 +2222,7 @@ def dashboard_data(dataset, codebook=None, count_once_columns=None):
                 coded_columns=set(),
                 row_pids=row_pids,
                 count_once=(column in count_once_set),
+                count_pids=count_pids,
             )
             if chart:
                 chart["is_grouped"] = False
@@ -2337,6 +2353,7 @@ def dashboard_data(dataset, codebook=None, count_once_columns=None):
                         description="Raw question column",
                         row_pids=row_pids,
                         count_once=(question_name in count_once_set),
+                        count_pids=count_pids,
                     )
                     if base_chart:
                         base_chart["is_grouped"] = False
@@ -2351,6 +2368,7 @@ def dashboard_data(dataset, codebook=None, count_once_columns=None):
                 column, frame, variable_lists, response_lists, coded_columns,
                 row_pids=row_pids,
                 count_once=(column in count_once_set),
+                count_pids=count_pids,
             )
             if chart:
                 chart["is_grouped"] = False

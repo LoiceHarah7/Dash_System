@@ -2561,6 +2561,41 @@ class ReloadCodebookTests(unittest.TestCase):
         counts_once = dict(zip(chart_once["variants"][0]["labels"], chart_once["variants"][0]["values"]))
         self.assertEqual(counts_once, {"Female": 1, "Male": 2})
 
+    def test_count_once_uses_true_pid_in_composite_mode_and_normalizes_variants(self):
+        with self.app.test_client() as client:
+            data_csv = (
+                b"PID,Bx ID,Sex\n"
+                b"ESD-01-0001,S1,f\n"
+                b"ESD-01-0001,S2,Female\n"
+                b"ESD-01-0002,S3,male\n"
+            )
+            res = client.post(
+                "/upload",
+                data={
+                    "study_name": "Composite PID Count Once",
+                    "clean_mode": "first_three",
+                    "file": (io.BytesIO(data_csv), "comp.csv"),
+                },
+                content_type="multipart/form-data",
+                follow_redirects=True,
+            )
+            self.assertEqual(res.status_code, 200)
+
+            with self.app.app_context():
+                ds = StudyDataset.query.filter_by(study_name="Composite PID Count Once").first()
+                ds_id = ds.id
+
+            client.post(
+                f"/studies/{ds_id}/count-once",
+                data={"column": "Sex", "count_once": "1"},
+                follow_redirects=True,
+            )
+            with self.app.app_context():
+                ds = db.session.get(StudyDataset, ds_id)
+                sex_ch = [c for c in ds.charts_cache["charts"] if (c.get("key") or c.get("name")) == "Sex"][0]
+                counts = dict(zip(sex_ch["variants"][0]["labels"], sex_ch["variants"][0]["values"]))
+                self.assertEqual(counts, {"Female": 1, "Male": 1})
+
 
 if __name__ == "__main__":
     unittest.main()
