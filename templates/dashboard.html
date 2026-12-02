@@ -39,25 +39,40 @@
             </button>
           </div>
         </div>
-        {% if codebook %}
-          {% set current_list = codebook.variables.variable_lists.get(chart.key or chart.name, chart.response_list or "") %}
-          <details class="chart-mapping">
-            <summary class="chart-menu" aria-label="Map {{ chart.name }} to a codebook response list" title="Map to codebook">◫</summary>
-            <form class="chart-mapping-form" method="post" action="{{ url_for('save_codebook_mapping', dataset_id=dataset.id) }}">
-              <input type="hidden" name="column" value="{{ chart.key or chart.name }}">
-              <label for="chart-list-{{ chart_index }}">Response list</label>
-              <select id="chart-list-{{ chart_index }}" name="list_name">
-                <option value="">No codebook mapping</option>
-                {% for list_name in codebook.variables.lists|sort %}
-                  <option value="{{ list_name }}"{% if current_list == list_name %} selected{% endif %}>{{ list_name }}</option>
-                {% endfor %}
-              </select>
-              <button class="button mapping-button" type="submit">Save mapping</button>
+        <div class="chart-card-controls">
+          {% set chart_col = chart.key or chart.name %}
+          {% set is_count_once = chart_col in (count_once_columns or []) %}
+          {% if not chart.is_grouped %}
+            <form class="count-once-form" method="post" action="{{ url_for('toggle_count_once', dataset_id=dataset.id) }}">
+              <input type="hidden" name="column" value="{{ chart_col }}">
+              <input type="hidden" name="count_once" value="{{ '0' if is_count_once else '1' }}">
+              <button type="submit"
+                      class="button small count-once-btn{% if is_count_once %} is-active{% endif %}"
+                      title="{% if is_count_once %}Currently counting once per PID — click to count every row{% else %}Currently counting every row — click to count once per PID{% endif %}">
+                {% if is_count_once %}1× PID ✓{% else %}Count once{% endif %}
+              </button>
             </form>
-          </details>
-        {% else %}
-          <span class="chart-menu" aria-hidden="true">◫</span>
-        {% endif %}
+          {% endif %}
+          {% if codebook %}
+            {% set current_list = codebook.variables.variable_lists.get(chart.key or chart.name, chart.response_list or "") %}
+            <details class="chart-mapping">
+              <summary class="chart-menu" aria-label="Map {{ chart.name }} to a codebook response list" title="Map to codebook">◫</summary>
+              <form class="chart-mapping-form" method="post" action="{{ url_for('save_codebook_mapping', dataset_id=dataset.id) }}">
+                <input type="hidden" name="column" value="{{ chart.key or chart.name }}">
+                <label for="chart-list-{{ chart_index }}">Response list</label>
+                <select id="chart-list-{{ chart_index }}" name="list_name">
+                  <option value="">No codebook mapping</option>
+                  {% for list_name in codebook.variables.lists|sort %}
+                    <option value="{{ list_name }}"{% if current_list == list_name %} selected{% endif %}>{{ list_name }}</option>
+                  {% endfor %}
+                </select>
+                <button class="button mapping-button" type="submit">Save mapping</button>
+              </form>
+            </details>
+          {% else %}
+            <span class="chart-menu" aria-hidden="true">◫</span>
+          {% endif %}
+        </div>
       </div>
       <div class="chart-variants">
         {% for variant in chart.variants %}

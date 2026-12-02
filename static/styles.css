@@ -4145,6 +4145,30 @@ tbody tr:last-child td {
     border-color: #94a3b8;
 }
 
+.chart-card-controls {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+}
+
+.count-once-form {
+    margin: 0;
+}
+
+.count-once-btn {
+    padding: 3px 8px;
+    font-size: 0.75rem;
+    white-space: nowrap;
+}
+
+.count-once-btn.is-active {
+    background: #dbeafe;
+    border-color: #60a5fa;
+    color: #1e40af;
+    font-weight: 600;
+}
+
 .form-title::before {
     content: "📋";
     font-size: 1.1rem;

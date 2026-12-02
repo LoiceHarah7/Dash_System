@@ -2472,6 +2472,64 @@ class ReloadCodebookTests(unittest.TestCase):
             self.assertIn(b"cb2.csv", res_ok.data)
             self.assertIn(b"Man", res_ok.data)
 
+    def test_count_once_per_pid_toggle(self):
+        with self.app.test_client() as client:
+            data_csv = (
+                b"PID,Worst Patient SQ Dx,Aperio Slide ID\n"
+                b"ESD-01-0001,5,8435\n"
+                b"ESD-01-0001,5,8436\n"
+            )
+            res = client.post(
+                "/upload",
+                data={
+                    "study_name": "Count Once Study",
+                    "file": (io.BytesIO(data_csv), "hist.csv"),
+                },
+                content_type="multipart/form-data",
+                follow_redirects=True,
+            )
+            self.assertEqual(res.status_code, 200)
+
+            with self.app.app_context():
+                ds = StudyDataset.query.filter_by(study_name="Count Once Study").first()
+                ds_id = ds.id
+                col = [c for c in ds.column_names if "worst" in c.lower()][0]
+                ch_before = [
+                    c for c in ds.charts_cache["charts"]
+                    if (c.get("key") or c.get("name")) == col
+                ][0]
+                self.assertEqual(ch_before["variants"][0]["values"], [2])
+
+            # Enable Count once per PID for Worst Patient SQ Dx
+            res_on = client.post(
+                f"/studies/{ds_id}/count-once",
+                data={"column": col, "count_once": "1"},
+                follow_redirects=True,
+            )
+            self.assertEqual(res_on.status_code, 200)
+            with self.app.app_context():
+                ds = db.session.get(StudyDataset, ds_id)
+                ch_after = [
+                    c for c in ds.charts_cache["charts"]
+                    if (c.get("key") or c.get("name")) == col
+                ][0]
+                self.assertEqual(ch_after["variants"][0]["values"], [1])
+
+            # Disable Count once per PID -> returns to 2
+            res_off = client.post(
+                f"/studies/{ds_id}/count-once",
+                data={"column": col, "count_once": "0"},
+                follow_redirects=True,
+            )
+            self.assertEqual(res_off.status_code, 200)
+            with self.app.app_context():
+                ds = db.session.get(StudyDataset, ds_id)
+                ch_restored = [
+                    c for c in ds.charts_cache["charts"]
+                    if (c.get("key") or c.get("name")) == col
+                ][0]
+                self.assertEqual(ch_restored["variants"][0]["values"], [2])
+
 
 if __name__ == "__main__":
     unittest.main()

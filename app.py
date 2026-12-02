@@ -152,6 +152,27 @@ def get_hidden_columns(dataset_id):
     return [r[0] for r in rows]
 
 
+class StudyCountOnceColumn(db.Model):
+    """Stores which columns should be counted once per PID on the dashboard."""
+
+    __tablename__ = "study_count_once_column"
+
+    dataset_id = db.Column(
+        db.Integer, db.ForeignKey("study_dataset.id"), primary_key=True
+    )
+    column_name = db.Column(db.String(255), primary_key=True)
+
+
+def get_count_once_columns(dataset_id):
+    """Return list of column names configured to count once per PID."""
+    rows = (
+        db.session.query(StudyCountOnceColumn.column_name)
+        .filter_by(dataset_id=dataset_id)
+        .all()
+    )
+    return [r[0] for r in rows]
+
+
 class ParticipantTracking(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     dataset_id = db.Column(
@@ -1746,6 +1767,7 @@ def build_single_column_chart(
     coded_columns,
     description="",
     row_pids=None,
+    count_once=False,
 ):
     if row_pids is None:
         row_pids = extract_row_pids(frame)
@@ -1756,6 +1778,24 @@ def build_single_column_chart(
     values = values[~_str_mask]
     if values.empty:
         return None
+    if count_once:
+        aligned_pids = row_pids.loc[values.index].astype(str).str.strip()
+        val_keys = values.astype(str).str.strip().str.casefold()
+        keep_mask = []
+        seen_pairs = set()
+        for pid_val, val_key in zip(aligned_pids, val_keys):
+            if not pid_val or pid_val.lower() in {"nan", "none", "null"}:
+                keep_mask.append(True)
+            else:
+                pair = (pid_val, val_key)
+                if pair in seen_pairs:
+                    keep_mask.append(False)
+                else:
+                    seen_pairs.add(pair)
+                    keep_mask.append(True)
+        values = values[keep_mask]
+        if values.empty:
+            return None
     list_name = variable_lists.get(column)
     value_labels = response_lists.get(list_name, {})
     if column in coded_columns and not list_name:
@@ -1978,8 +2018,9 @@ def _form_for_column(col, variable_forms):
     return None
 
 
-def dashboard_data(dataset, codebook=None):
+def dashboard_data(dataset, codebook=None, count_once_columns=None):
     codebook = codebook or {}
+    count_once_set = set(count_once_columns or ())
     has_codebook = bool(
         codebook
         and (
@@ -2145,6 +2186,7 @@ def dashboard_data(dataset, codebook=None):
                         coded_columns=set(),
                         description="Raw question column",
                         row_pids=row_pids,
+                        count_once=(question_name in count_once_set),
                     )
                     if base_chart:
                         base_chart["is_grouped"] = False
@@ -2163,6 +2205,7 @@ def dashboard_data(dataset, codebook=None):
                 response_lists={},
                 coded_columns=set(),
                 row_pids=row_pids,
+                count_once=(column in count_once_set),
             )
             if chart:
                 chart["is_grouped"] = False
@@ -2292,6 +2335,7 @@ def dashboard_data(dataset, codebook=None):
                         coded_columns,
                         description="Raw question column",
                         row_pids=row_pids,
+                        count_once=(question_name in count_once_set),
                     )
                     if base_chart:
                         base_chart["is_grouped"] = False
@@ -2305,6 +2349,7 @@ def dashboard_data(dataset, codebook=None):
             chart = build_single_column_chart(
                 column, frame, variable_lists, response_lists, coded_columns,
                 row_pids=row_pids,
+                count_once=(column in count_once_set),
             )
             if chart:
                 chart["is_grouped"] = False
@@ -3031,7 +3076,10 @@ def category_pids(dataset_id):
     # 2. Fallback: on-demand computation for this specific dataset
     codebook = db.session.get(StudyCodebook, dataset.id)
     codebook_data = codebook.variables if codebook else None
-    computed_charts, _, _ = dashboard_data(dataset, codebook_data)
+    count_once_columns = get_count_once_columns(dataset.id)
+    computed_charts, _, _ = dashboard_data(
+        dataset, codebook_data, count_once_columns=count_once_columns
+    )
 
     target_chart = None
     if chart_index is not None and 0 <= chart_index < len(computed_charts):
@@ -3073,11 +3121,16 @@ def dashboard(dataset_id):
         abort(404)
     codebook = db.session.get(StudyCodebook, dataset.id)
     codebook_data = codebook.variables if codebook else None
+    count_once_columns = sorted(get_count_once_columns(dataset.id))
 
     cache = dataset.charts_cache
     cache_valid = False
     current_cb_hash = None
     current_headers_hash = None
+    current_count_once_hash = (
+        hashlib.md5(json.dumps(count_once_columns).encode()).hexdigest()
+        if count_once_columns else None
+    )
     if cache and cache.get("_schema_version") == _SCHEMA_VERSION:
         current_cb_hash = (
             hashlib.md5(json.dumps(codebook_data, sort_keys=True, default=str).encode()).hexdigest()
@@ -3091,6 +3144,7 @@ def dashboard(dataset_id):
             cache.get("_records_len") == len(dataset.records)
             and cache.get("_codebook_hash") == current_cb_hash
             and cache.get("_original_headers_hash") == current_headers_hash
+            and cache.get("_count_once_hash") == current_count_once_hash
         )
 
     if cache_valid:
@@ -3109,7 +3163,9 @@ def dashboard(dataset_id):
         unique_participant_pids = cache.get("unique_participant_pids")
     else:
         t0 = time.time()
-        charts, preview, all_dataset_pids = dashboard_data(dataset, codebook_data)
+        charts, preview, all_dataset_pids = dashboard_data(
+            dataset, codebook_data, count_once_columns=count_once_columns
+        )
         app.logger.info("dashboard_data for dataset %s: %.2fs", dataset.id, time.time() - t0)
 
         if not charts:
@@ -3268,6 +3324,7 @@ def dashboard(dataset_id):
             "_records_len": len(dataset.records),
             "_codebook_hash": current_cb_hash,
             "_original_headers_hash": current_headers_hash,
+            "_count_once_hash": current_count_once_hash,
             "_cached_at": datetime.now(timezone.utc).isoformat(),
         }
         try:
@@ -3429,6 +3486,7 @@ def dashboard(dataset_id):
         has_form_map=has_form_map,
         hidden_columns=hidden_columns,
         visible_columns=visible_columns,
+        count_once_columns=count_once_columns,
     )
 
 
@@ -3930,6 +3988,50 @@ def save_dataset_path(dataset_id):
     return redirect(url_for("dashboard", dataset_id=dataset.id))
 
 
+@app.route("/studies/<int:dataset_id>/count-once", methods=["POST"])
+def toggle_count_once(dataset_id):
+    """Toggle whether a column is counted once per PID or across every row."""
+    from sqlalchemy import text
+
+    row = db.session.execute(
+        text("SELECT column_names FROM study_dataset WHERE id = :id"),
+        {"id": dataset_id},
+    ).fetchone()
+    if row is None:
+        abort(404)
+
+    column_names = json.loads(row[0]) if isinstance(row[0], str) else (row[0] or [])
+    column = (request.form.get("column") or "").strip()
+    if column not in set(column_names):
+        abort(400, "Unknown column.")
+
+    enable = (request.form.get("count_once") or "1").strip() in {"1", "true", "yes", "on"}
+    try:
+        if enable:
+            if db.session.get(StudyCountOnceColumn, (dataset_id, column)) is None:
+                db.session.add(StudyCountOnceColumn(dataset_id=dataset_id, column_name=column))
+        else:
+            StudyCountOnceColumn.query.filter_by(
+                dataset_id=dataset_id, column_name=column
+            ).delete()
+        db.session.execute(
+            text("UPDATE study_dataset SET charts_cache = NULL WHERE id = :id"),
+            {"id": dataset_id},
+        )
+        db.session.commit()
+        flash(
+            f'"{column}" now counts once per PID.'
+            if enable
+            else f'"{column}" now counts every row.',
+            "success",
+        )
+    except SQLAlchemyError:
+        db.session.rollback()
+        app.logger.exception("Could not update count-once setting for %s", column)
+        flash("Could not update count-once setting.", "error")
+    return redirect(url_for("dashboard", dataset_id=dataset_id))
+
+
 @app.route("/studies/<int:dataset_id>/delete", methods=["POST"])
 def delete_study(dataset_id):
     """Delete an individual study dataset and its associated codebooks and tracking records."""
@@ -3941,6 +4043,7 @@ def delete_study(dataset_id):
         StudyPidSelection.query.filter_by(dataset_id=dataset_id).delete()
         StudyCodebook.query.filter_by(dataset_id=dataset_id).delete()
         StudyHiddenColumn.query.filter_by(dataset_id=dataset_id).delete()
+        StudyCountOnceColumn.query.filter_by(dataset_id=dataset_id).delete()
         ParticipantTracking.query.filter_by(dataset_id=dataset_id).delete()
         db.session.delete(dataset)
         db.session.commit()
@@ -3959,6 +4062,7 @@ def clear_all_history():
         StudyPidSelection.query.delete()
         StudyCodebook.query.delete()
         StudyHiddenColumn.query.delete()
+        StudyCountOnceColumn.query.delete()
         ParticipantTracking.query.delete()
         StudyDataset.query.delete()
         db.session.commit()
@@ -4242,6 +4346,7 @@ with app.app_context():
             conn.execute(text("DELETE FROM study_pid_selection WHERE dataset_id NOT IN (SELECT id FROM study_dataset)"))
             conn.execute(text("DELETE FROM study_codebook WHERE dataset_id NOT IN (SELECT id FROM study_dataset)"))
             conn.execute(text("DELETE FROM study_hidden_column WHERE dataset_id NOT IN (SELECT id FROM study_dataset)"))
+            conn.execute(text("DELETE FROM study_count_once_column WHERE dataset_id NOT IN (SELECT id FROM study_dataset)"))
             conn.execute(text("DELETE FROM participant_tracking WHERE dataset_id IS NOT NULL AND dataset_id NOT IN (SELECT id FROM study_dataset)"))
             # Migrate any legacy study_dataset.hidden_columns JSON into study_hidden_column
             legacy_rows = conn.execute(
