@@ -2352,5 +2352,25 @@ class DashboardCacheTests(unittest.TestCase):
         self.assertIn("Tumor stage missing", by_name["additional_comments_1"]["variants"][0]["labels"])
 
 
+class YesNoNormalizationTests(unittest.TestCase):
+    """Verify Y/YES/N/NO variants are normalized into Yes and No."""
+
+    def test_yes_no_variants_collapse_to_two_categories(self):
+        import pandas as pd
+        from app import _build_text_chart
+
+        values = pd.Series(["Y", "YES", "N", "NO", "y", "no"])
+        pids = pd.Series(["P1", "P2", "P3", "P4", "P5", "P6"])
+        chart = _build_text_chart("LP_Squamous Biopsies", values, pids)
+
+        self.assertIsNotNone(chart)
+        labels = chart["variants"][0]["labels"]
+        counts = chart["variants"][0]["values"]
+        self.assertEqual(set(labels), {"Yes", "No"})
+        self.assertEqual(len(labels), 2)
+        self.assertEqual(sum(counts), 6)
+        self.assertEqual(dict(zip(labels, counts)), {"Yes": 3, "No": 3})
+
+
 if __name__ == "__main__":
     unittest.main()

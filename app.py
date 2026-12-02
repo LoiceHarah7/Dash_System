@@ -45,7 +45,7 @@ db = SQLAlchemy(app)
 # Schema version for StudyDataset.charts_cache.
 # Bump this number whenever chart-building, grouping, or caching structures change
 # so stale cached entries are automatically invalidated and rebuilt on next load.
-_SCHEMA_VERSION = 3  # bumped: exclude comment columns from multi-response grouping
+_SCHEMA_VERSION = 4  # bumped: normalize yes/no aliases in un-coded text charts
 
 # Maximum rows included in dashboard data preview payload to prevent DOM bloating
 PREVIEW_ROW_LIMIT = 200
@@ -1601,6 +1601,29 @@ def _build_date_chart_from_datetimes(column, date_values, row_pids, description=
     }
 
 
+def _normalize_yes_no_aliases(series):
+    """Normalize Y/YES/N/NO variants to a consistent casing if the column
+    only contains these types of values.
+    """
+    if series.empty:
+        return series
+
+    s_lower = series.astype(str).str.strip().str.lower()
+    unique_vals = set(s_lower.dropna().unique())
+
+    yes_variants = {"y", "yes", "true"}
+    no_variants = {"n", "no", "false"}
+    allowed_values = yes_variants | no_variants
+
+    if not unique_vals or not unique_vals.issubset(allowed_values):
+        return series
+
+    normalized = series.copy()
+    normalized[s_lower.isin(yes_variants)] = "Yes"
+    normalized[s_lower.isin(no_variants)] = "No"
+    return normalized
+
+
 def _build_text_chart(column, values, row_pids, description=""):
     # --- Strip blank / sentinel values before any chart processing ---
     # This ensures chart counts reflect only records with real data,
@@ -1664,6 +1687,7 @@ def _build_text_chart(column, values, row_pids, description=""):
             column, date_values, row_pids.loc[date_values.index], description
         )
 
+    raw_values = _normalize_yes_no_aliases(raw_values)
     frequencies = raw_values.value_counts()
     pids_per_cat = []
     for cat in frequencies.index:
@@ -1680,6 +1704,7 @@ def _build_text_chart(column, values, row_pids, description=""):
             pids=pids_per_cat,
         )
     ]
+    unique_count = raw_values.nunique()
     return {
         "name": column,
         "description": description,
@@ -1687,9 +1712,9 @@ def _build_text_chart(column, values, row_pids, description=""):
         "coded": False,
         "variants": variants,
         "summary": (
-            f"{values.nunique():,} unique values · showing first 10 of {len(frequencies):,}"
+            f"{unique_count:,} unique values · showing first 10 of {len(frequencies):,}"
             if len(frequencies) > 10
-            else f"{values.nunique():,} unique values · {len(frequencies):,} categories"
+            else f"{unique_count:,} unique values · {len(frequencies):,} categories"
         ),
     }
 
