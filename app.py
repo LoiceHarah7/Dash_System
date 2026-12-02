@@ -45,7 +45,7 @@ db = SQLAlchemy(app)
 # Schema version for StudyDataset.charts_cache.
 # Bump this number whenever chart-building, grouping, or caching structures change
 # so stale cached entries are automatically invalidated and rebuilt on next load.
-_SCHEMA_VERSION = 7  # bumped: strict per-PID deduplication when count_once is enabled
+_SCHEMA_VERSION = 8  # bumped: per-category PID deduplication for count_once
 
 # Maximum rows included in dashboard data preview payload to prevent DOM bloating
 PREVIEW_ROW_LIMIT = 200
@@ -1780,16 +1780,19 @@ def build_single_column_chart(
         return None
     if count_once:
         aligned_pids = row_pids.loc[values.index].astype(str).str.strip()
+        value_str = values.astype(str).str.strip()
+        seen_by_value = {}
         keep_mask = []
-        seen_pids = set()
-        for pid_val in aligned_pids:
+        for val, pid_val in zip(value_str, aligned_pids):
             pid_key = pid_val.casefold()
             if not pid_key or pid_key in {"nan", "none", "null"}:
                 keep_mask.append(True)
-            elif pid_key in seen_pids:
+                continue
+            seen_for_this_value = seen_by_value.setdefault(val, set())
+            if pid_key in seen_for_this_value:
                 keep_mask.append(False)
             else:
-                seen_pids.add(pid_key)
+                seen_for_this_value.add(pid_key)
                 keep_mask.append(True)
         values = values[keep_mask]
         if values.empty:

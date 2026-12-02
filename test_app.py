@@ -2528,9 +2528,14 @@ class ReloadCodebookTests(unittest.TestCase):
             res_off = client.post(
                 f"/studies/{ds_id}/count-once",
                 data={"column": col, "count_once": "0"},
-                follow_redirects=True,
+                follow_redirects=False,
             )
-            self.assertEqual(res_off.status_code, 200)
+            self.assertEqual(res_off.status_code, 302)
+            with self.app.app_context():
+                ds = db.session.get(StudyDataset, ds_id)
+                self.assertIsNone(ds.charts_cache)
+
+            client.get(f"/studies/{ds_id}")
             with self.app.app_context():
                 ds = db.session.get(StudyDataset, ds_id)
                 ch_restored = [
@@ -2538,6 +2543,23 @@ class ReloadCodebookTests(unittest.TestCase):
                     if (c.get("key") or c.get("name")) == col
                 ][0]
                 self.assertEqual(ch_restored["variants"][0]["values"], [2])
+
+    def test_count_once_dedupes_per_category_not_per_column(self):
+        import pandas as pd
+        from app import build_single_column_chart
+
+        df = pd.DataFrame({
+            "pid": ["P1", "P1", "P1", "P2"],
+            "Sex": ["Female", "Female", "Male", "Male"],
+        })
+
+        chart_all = build_single_column_chart("Sex", df, {}, {}, set(), row_pids=df["pid"], count_once=False)
+        counts_all = dict(zip(chart_all["variants"][0]["labels"], chart_all["variants"][0]["values"]))
+        self.assertEqual(counts_all, {"Female": 2, "Male": 2})
+
+        chart_once = build_single_column_chart("Sex", df, {}, {}, set(), row_pids=df["pid"], count_once=True)
+        counts_once = dict(zip(chart_once["variants"][0]["labels"], chart_once["variants"][0]["values"]))
+        self.assertEqual(counts_once, {"Female": 1, "Male": 2})
 
 
 if __name__ == "__main__":
