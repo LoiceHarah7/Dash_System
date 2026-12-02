@@ -78,12 +78,18 @@ function drawAxisLabel(svg, x, y, text, rotate, maxChars) {
   svg.append(node);
 }
 
+function formatCountWithPct(value, total) {
+  const pct = total > 0 ? ((value / total) * 100).toFixed(1) : "0.0";
+  return `${value.toLocaleString()} (${pct}%)`;
+}
+
 function drawVerticalBars(svg, labels, values, pids, chartIndex = null, variantIndex = 0, chartName = null) {
   const left = 66;
   const top = 26;
   const width = 710;
   const height = 255;
   const maximum = Math.max(...values, 1);
+  const total = values.reduce((sum, v) => sum + v, 0);
   drawGrid(svg, maximum, left, top, width, height);
   const slot = width / Math.max(labels.length, 1);
   const rotate = slot < 80;
@@ -100,7 +106,7 @@ function drawVerticalBars(svg, labels, values, pids, chartIndex = null, variantI
     bar.addEventListener("click", clickHandler);
     svg.append(bar);
     if (slot >= 30) {
-      const valText = element("text", { x: x + barWidth / 2, y: Math.max(y - 8, top + 10), "text-anchor": "middle", class: "chart-value" }, value.toLocaleString());
+      const valText = element("text", { x: x + barWidth / 2, y: Math.max(y - 8, top + 10), "text-anchor": "middle", class: "chart-value" }, formatCountWithPct(value, total));
       valText.style.cursor = "pointer";
       valText.addEventListener("click", clickHandler);
       svg.append(valText);
@@ -112,8 +118,9 @@ function drawVerticalBars(svg, labels, values, pids, chartIndex = null, variantI
 function drawHorizontalBars(svg, labels, values, pids, chartIndex = null, variantIndex = 0, chartName = null) {
   const left = 230;
   const top = 14;
-  const width = 470;
+  const width = 445;
   const maximum = Math.max(...values, 1);
+  const total = values.reduce((sum, v) => sum + v, 0);
   values.forEach((value, index) => {
     const y = top + index * ROW_HEIGHT;
     const barWidth = (value / maximum) * width;
@@ -122,7 +129,7 @@ function drawHorizontalBars(svg, labels, values, pids, chartIndex = null, varian
     const label = element("text", { x: left - 14, y: y + ROW_HEIGHT * 0.64, "text-anchor": "end", class: "chart-tick" }, shorten(labels[index], 30));
     label.append(element("title", {}, labels[index]));
     const bar = element("rect", { x: left, y: barY, width: Math.max(barWidth, 3), height: barHeight, rx: 5, fill: chartColors[index % chartColors.length] });
-    const countText = element("text", { x: Math.min(left + barWidth + 10, CHART_WIDTH - 50), y: y + ROW_HEIGHT * 0.64, class: "chart-value" }, value.toLocaleString());
+    const countText = element("text", { x: Math.min(left + barWidth + 10, CHART_WIDTH - 110), y: y + ROW_HEIGHT * 0.64, class: "chart-value" }, formatCountWithPct(value, total));
     const pidList = pids && pids[index];
     const clickHandler = () => showPidsModal(chartName, labels[index], pidList, { chartIndex, variantIndex, categoryIndex: index });
     bar.style.cursor = "pointer";
@@ -192,9 +199,10 @@ function drawBoxPlot(svg, summary) {
 function drawLegend(svg, labels, values, x, height, pids, chartIndex = null, variantIndex = 0, chartName = null) {
   const rowGap = 32;
   const startY = (height - labels.length * rowGap) / 2 + 22;
+  const total = values.reduce((sum, v) => sum + v, 0);
   labels.forEach((label, index) => {
     const y = startY + index * rowGap;
-    const text = element("text", { x: x + 20, y, class: "chart-tick legend-text" }, `${shorten(label, 30)} · ${values[index].toLocaleString()}`);
+    const text = element("text", { x: x + 20, y, class: "chart-tick legend-text" }, `${shorten(label, 28)} · ${formatCountWithPct(values[index], total)}`);
     text.append(element("title", {}, label));
     const pidList = pids && pids[index];
     const clickHandler = () => showPidsModal(chartName, label, pidList, { chartIndex, variantIndex, categoryIndex: index });
@@ -403,6 +411,7 @@ function renderFrequencyTable(chartIndex, targetHost = null) {
     }
     head.append(headingRow);
     const body = document.createElement("tbody");
+    const total = variant.values.reduce((sum, v) => sum + v, 0);
     labels.forEach((label, index) => {
       const row = document.createElement("tr");
       const labelCell = document.createElement("td");
@@ -412,7 +421,7 @@ function renderFrequencyTable(chartIndex, targetHost = null) {
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "view-pids-btn";
-      btn.textContent = `${variant.values[index].toLocaleString()} ↗`;
+      btn.textContent = `${formatCountWithPct(variant.values[index], total)} ↗`;
       btn.title = `View PIDs in this category`;
       btn.addEventListener("click", () =>
         showPidsModal(chart.name, label, pidList, {
