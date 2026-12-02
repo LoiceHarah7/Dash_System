@@ -2514,6 +2514,15 @@ class ReloadCodebookTests(unittest.TestCase):
                     if (c.get("key") or c.get("name")) == col
                 ][0]
                 self.assertEqual(ch_after["variants"][0]["values"], [1])
+                chart_name = ch_after.get("name") or ch_after.get("key")
+
+            # Verify category-pids endpoint also returns the PID only once
+            res_pids = client.post(
+                f"/studies/{ds_id}/category-pids",
+                data={"chart_name": chart_name, "variant_index": 0, "category_index": 0},
+            )
+            self.assertEqual(res_pids.status_code, 200)
+            self.assertEqual(res_pids.get_json()["pids"], ["ESD-01-0001"])
 
             # Disable Count once per PID -> returns to 2
             res_off = client.post(
