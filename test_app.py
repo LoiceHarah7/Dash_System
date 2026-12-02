@@ -2371,6 +2371,21 @@ class YesNoNormalizationTests(unittest.TestCase):
         self.assertEqual(sum(counts), 6)
         self.assertEqual(dict(zip(labels, counts)), {"Yes": 3, "No": 3})
 
+    def test_integer_numeric_column_has_no_decimal_bin_labels(self):
+        import pandas as pd
+        from app import build_single_column_chart
+
+        ages = list(range(20, 85, 4))  # 17 unique whole numbers -> histogram
+        df = pd.DataFrame({
+            "pid": [f"P{i}" for i in range(len(ages))],
+            "age": ages,
+        })
+        chart = build_single_column_chart("age", df, {}, {}, set())
+        self.assertIsNotNone(chart)
+        self.assertEqual(chart["kind"], "numeric")
+        for lbl in chart["variants"][0]["labels"]:
+            self.assertNotIn(".", lbl, f"Unexpected decimal in integer bin label: {lbl}")
+
 
 if __name__ == "__main__":
     unittest.main()

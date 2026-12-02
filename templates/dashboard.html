@@ -346,7 +346,7 @@
         {% endif %}
       </p>
 
-      <details class="duplicate-category" open>
+      <details class="duplicate-category">
         <summary class="duplicate-category-toggle">
           <span>Identical rows with matching {% if id_columns|length > 1 %}keys ({{ id_columns|join(' + ') }}){% else %}PIDs{% endif %}</span>
           <span class="related-chart-count">{{ identical_pid_groups|length }} groups</span>
@@ -363,14 +363,14 @@
         {% endif %}
       </details>
 
-      <details class="duplicate-category" open>
+      <details class="duplicate-category">
         <summary class="duplicate-category-toggle">
           <span>Matching {% if id_columns|length > 1 %}{{ id_columns|join(' + ') }}{% else %}{{ id_columns[0] }}{% endif %} values with different answers</span>
           <span class="related-chart-count">{{ differing_pid_groups|length }} groups</span>
         </summary>
         {% if differing_pid_groups %}
           {% for group in differing_pid_groups %}
-            <details class="duplicate-pid-group" open>
+            <details class="duplicate-pid-group">
               <summary>{% if id_columns|length > 1 %}Key: <strong>{{ group.composite_key }}</strong>{% else %}PID {{ group.pid }}{% endif %} · {{ group.rows|length }} rows differ</summary>
               {% include "duplicate_comparison.html" %}
             </details>

@@ -45,7 +45,7 @@ db = SQLAlchemy(app)
 # Schema version for StudyDataset.charts_cache.
 # Bump this number whenever chart-building, grouping, or caching structures change
 # so stale cached entries are automatically invalidated and rebuilt on next load.
-_SCHEMA_VERSION = 4  # bumped: normalize yes/no aliases in un-coded text charts
+_SCHEMA_VERSION = 5  # bumped: integer-aligned histogram bins for whole-number numeric columns
 
 # Maximum rows included in dashboard data preview payload to prevent DOM bloating
 PREVIEW_ROW_LIMIT = 200
@@ -1863,17 +1863,60 @@ def build_single_column_chart(
                     f"{clean_str.nunique():,} unique values · {len(frequencies):,} categories"
                 ),
             }
+        all_integers = bool((numeric % 1 == 0).all())
         bin_count = min(8, max(1, numeric.nunique()))
-        counts, edges = pd.cut(numeric, bins=bin_count, retbins=True)
-        histogram = counts.value_counts(sort=False)
-        labels = [
-            f"{edges[index]:g}–{edges[index + 1]:g}"
-            for index in range(len(edges) - 1)
-        ]
-        pids_per_bin = []
-        for cat in counts.cat.categories:
-            bin_indices = counts[counts == cat].index
-            pids_per_bin.append(row_pids.loc[bin_indices].tolist())
+        if all_integers:
+            min_val = int(numeric.min())
+            max_val = int(numeric.max())
+            if min_val == max_val:
+                labels = [f"{min_val}"]
+                histogram = pd.Series([len(numeric)], index=labels)
+                pids_per_bin = [row_pids.loc[numeric.index].tolist()]
+            else:
+                edges = sorted(
+                    {
+                        int(round(min_val + i * (max_val - min_val) / bin_count))
+                        for i in range(bin_count + 1)
+                    }
+                )
+                if edges[0] > min_val:
+                    edges[0] = min_val
+                if edges[-1] < max_val:
+                    edges[-1] = max_val
+                counts = pd.cut(numeric, bins=edges, include_lowest=True, right=True)
+                histogram = counts.value_counts(sort=False)
+                labels = [
+                    f"{edges[index]}–{edges[index + 1]}"
+                    for index in range(len(edges) - 1)
+                ]
+                pids_per_bin = []
+                for cat in counts.cat.categories:
+                    bin_indices = counts[counts == cat].index
+                    pids_per_bin.append(row_pids.loc[bin_indices].tolist())
+        else:
+            counts, edges = pd.cut(numeric, bins=bin_count, retbins=True)
+            histogram = counts.value_counts(sort=False)
+            labels = [
+                f"{edges[index]:g}–{edges[index + 1]:g}"
+                for index in range(len(edges) - 1)
+            ]
+            pids_per_bin = []
+            for cat in counts.cat.categories:
+                bin_indices = counts[counts == cat].index
+                pids_per_bin.append(row_pids.loc[bin_indices].tolist())
+
+        avg_val = numeric.mean()
+        med_val = numeric.median()
+        avg_str = (
+            f"{int(round(avg_val)):,}"
+            if all_integers and avg_val == int(avg_val)
+            else f"{avg_val:,.2f}"
+        )
+        med_str = (
+            f"{int(round(med_val)):,}"
+            if all_integers and med_val == int(med_val)
+            else f"{med_val:,.2f}"
+        )
 
         return {
             "name": column,
@@ -1891,8 +1934,7 @@ def build_single_column_chart(
                 }
             ],
             "summary": (
-                f"{len(numeric):,} values · Average {numeric.mean():,.2f} · "
-                f"Median {numeric.median():,.2f}"
+                f"{len(numeric):,} values · Average {avg_str} · Median {med_str}"
             ),
         }
     else:
