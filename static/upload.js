@@ -120,6 +120,12 @@ function renderColumnChoices(columns, displayNames) {
     });
     if (prevVal && columns.includes(prevVal)) {
       countOncePidSelect.value = prevVal;
+    } else {
+      const autoPid = columns.find((c, idx) => {
+        const lbl = (labels[idx] || c).toLowerCase();
+        return /^pid\b|^participant[_\s-]?id\b|^subject[_\s-]?id\b|^study[_\s-]?id\b/.test(lbl) || lbl.includes("pid");
+      });
+      if (autoPid) countOncePidSelect.value = autoPid;
     }
   }
 

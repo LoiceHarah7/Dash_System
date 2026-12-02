@@ -4063,6 +4063,42 @@ def toggle_count_once(dataset_id):
     return redirect(url_for("dashboard", dataset_id=dataset_id))
 
 
+@app.route("/studies/<int:dataset_id>/count-once-pid", methods=["POST"])
+def update_count_once_pid(dataset_id):
+    """Update the PID column used for 'Count once per PID' on an existing study."""
+    from sqlalchemy import text
+
+    row = db.session.execute(
+        text("SELECT column_names FROM study_dataset WHERE id = :id"),
+        {"id": dataset_id},
+    ).fetchone()
+    if row is None:
+        abort(404)
+
+    column_names = json.loads(row[0]) if isinstance(row[0], str) else (row[0] or [])
+    pid_col = (request.form.get("count_once_pid_column") or "").strip()
+    if pid_col and pid_col not in set(column_names):
+        abort(400, "Unknown column.")
+
+    try:
+        db.session.execute(
+            text("UPDATE study_dataset SET count_once_pid_column = :col, charts_cache = NULL WHERE id = :id"),
+            {"col": pid_col or None, "id": dataset_id},
+        )
+        db.session.commit()
+        flash(
+            f'Count-once PID column set to "{pid_col}".'
+            if pid_col
+            else "Count-once PID column reset to auto-detect.",
+            "success",
+        )
+    except SQLAlchemyError:
+        db.session.rollback()
+        app.logger.exception("Could not update count_once_pid_column for dataset %s", dataset_id)
+        flash("Could not update count-once PID column.", "error")
+    return redirect(url_for("dashboard", dataset_id=dataset_id))
+
+
 @app.route("/studies/<int:dataset_id>/delete", methods=["POST"])
 def delete_study(dataset_id):
     """Delete an individual study dataset and its associated codebooks and tracking records."""

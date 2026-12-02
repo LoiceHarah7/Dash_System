@@ -102,6 +102,18 @@
         {{ dataset.filename }} · Uploaded {{ dataset.uploaded_at.strftime('%b %d, %Y at %H:%M') }}
         {% if dataset.expected_participants %} · <span class="expected-participants-pill" title="Total number of participants expected for this study">👥 Total Participants Expected: <strong>{{ "{:,}".format(dataset.expected_participants) }}</strong></span>{% endif %}
         {% if id_columns and id_columns|length > 1 %} · <span class="clean-mode-pill" title="Unique record identifier key">🔑 Unique Key: <strong>{{ id_columns|join(' + ') }}</strong></span>{% endif %}
+        · <details style="display:inline-block;">
+            <summary class="clean-mode-pill" style="cursor:pointer;" title="Click to change the PID column used for Count once per PID">🆔 Count-Once PID: <strong>{{ dataset.count_once_pid_column or pid_column or 'Auto' }}</strong> ▾</summary>
+            <form method="post" action="{{ url_for('update_count_once_pid', dataset_id=dataset.id) }}" style="display:inline-flex;gap:6px;align-items:center;margin-top:6px;">
+              <select name="count_once_pid_column" style="padding:4px 8px;border-radius:6px;border:1px solid #cbd5e1;font-size:0.85rem;">
+                <option value="">Auto-detect PID</option>
+                {% for col in dataset.column_names %}
+                  <option value="{{ col }}"{% if dataset.count_once_pid_column == col %} selected{% endif %}>{{ col }}</option>
+                {% endfor %}
+              </select>
+              <button type="submit" class="button small">Save</button>
+            </form>
+          </details>
         {% if codebook %} · Codebook: {{ codebook.filename }}{% endif %}
         {% if saved_path %} · <span class="saved-path-chip" title="{{ saved_path }}">📂 {{ saved_path | truncate(50, True, '…') }}</span>{% endif %}
       </p>

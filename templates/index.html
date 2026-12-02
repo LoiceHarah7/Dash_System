@@ -222,12 +222,12 @@
 
       <div class="field-block" style="margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line, #e2e8f0);">
         <label class="field-label" for="count_once_pid_column">
-          PID column for "Count once per PID" <span class="optional-badge">optional</span>
+          Participant ID (PID) column for "Count once per PID" <span class="optional-badge">optional</span>
         </label>
         <select id="count_once_pid_column" name="count_once_pid_column" style="width: 100%; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line, #cbd5e1); background: #fff;">
           <option value="">Auto-detect PID column</option>
         </select>
-        <p class="field-hint">Choose which column identifies the participant when using "Count once per PID" on dashboard charts (useful if your duplicate key combines multiple columns).</p>
+        <p class="field-hint">Select the column that holds each participant's ID (e.g. <code>PID</code>). Do not select a variable like Sex or Diagnosis — this is the ID column used to deduplicate rows when you click "Count once" on any chart.</p>
       </div>
     </div>
 
