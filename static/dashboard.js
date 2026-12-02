@@ -503,3 +503,26 @@ window.navigateToPidRow = navigateToPidRow;
     }
   });
 })();
+
+/* ===== Reload Codebook / Dictionary Modal ===== */
+(function initReloadCodebookModal() {
+  const modal = document.getElementById("reload-codebook-modal");
+  const openBtn = document.getElementById("reload-codebook-toggle");
+  const closeBtn = document.getElementById("reload-codebook-close-btn");
+  if (!modal || !openBtn) return;
+
+  openBtn.addEventListener("click", () => {
+    if (typeof modal.showModal === "function") {
+      modal.showModal();
+    } else {
+      modal.setAttribute("open", "");
+    }
+  });
+
+  if (closeBtn) {
+    closeBtn.addEventListener("click", () => modal.close());
+  }
+  modal.addEventListener("click", (e) => {
+    if (e.target === modal) modal.close();
+  });
+})();

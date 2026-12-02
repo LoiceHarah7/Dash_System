@@ -98,6 +98,7 @@
       <a class="button report-button download-all-btn" href="{{ url_for('download_report', dataset_id=dataset.id) }}" title="Download all 3 sheets in one workbook (Cleaning Report, Cleaned Data, Codebook)"><span>↓</span> Download All (3 Sheets)</a>
       <a class="button download-sub-button" href="{{ url_for('download_cleaned_data', dataset_id=dataset.id) }}" title="Download cleaned dataset only"><span>▤</span> Cleaned Data</a>
       <a class="button download-sub-button" href="{{ url_for('download_cleaning_report_only', dataset_id=dataset.id) }}" title="Download cleaning report summary only"><span>⌗</span> Report Only</a>
+      <button type="button" class="button small" id="reload-codebook-toggle" title="Delete or upload a codebook / data dictionary for this study">📖 Reload Codebook / Dictionary</button>
       <form method="post"
             action="{{ url_for('clear_charts_cache', dataset_id=dataset.id) }}"
             onsubmit="return confirm('Clearing the chart cache will force the dashboard to rebuild every chart from the raw dataset on the next page load.\n\nThis can take 1–2 minutes for large studies. The dataset itself is not modified, and no data is lost.\n\nDo you want to continue?');"
@@ -1088,6 +1089,59 @@
         <div class="modal-footer">
           <button type="button" class="button primary" id="hide-cols-done-btn">Done &amp; Refresh Dashboard</button>
         </div>
+      </div>
+    </div>
+  </dialog>
+
+  {# ── Reload / Replace Codebook & Data Dictionary Modal ─────────── #}
+  <dialog class="hide-columns-modal" id="reload-codebook-modal" aria-labelledby="reload-codebook-modal-title">
+    <div class="hide-columns-modal-inner">
+      <div class="modal-header">
+        <div>
+          <p class="eyebrow">REFERENCE FILES</p>
+          <h3 id="reload-codebook-modal-title">Reload Codebook &amp; Data Dictionary</h3>
+        </div>
+        <button type="button" class="button small" id="reload-codebook-close-btn" aria-label="Close">✕</button>
+      </div>
+
+      <div class="modal-step">
+        {% if codebook %}
+          <p class="muted" style="margin-bottom: 12px;">
+            Currently attached: <strong>{{ codebook.filename }}</strong>.
+            To upload a new codebook or data dictionary, you must delete the old one first.
+          </p>
+          <form method="post"
+                action="{{ url_for('reload_codebook', dataset_id=dataset.id) }}"
+                onsubmit="return confirm('Delete the current codebook/dictionary ({{ codebook.filename }})? You can immediately upload a new one afterwards.');"
+                style="margin-bottom: 16px;">
+            <input type="hidden" name="action" value="delete">
+            <button type="submit" class="button" style="background:#fee2e2;color:#991b1b;border-color:#fca5a5;">
+              🗑 Delete Old Codebook / Dictionary
+            </button>
+          </form>
+        {% else %}
+          <p class="muted" style="margin-bottom: 12px;">
+            No codebook or data dictionary is currently attached to this study. Upload one or both below:
+          </p>
+          <form method="post"
+                action="{{ url_for('reload_codebook', dataset_id=dataset.id) }}"
+                enctype="multipart/form-data">
+            <input type="hidden" name="action" value="upload">
+            <div style="display:grid;gap:12px;margin-bottom:16px;">
+              <div>
+                <label class="field-label" for="reload-codebook-file">Codebook (.csv / .xlsx)</label>
+                <input id="reload-codebook-file" name="codebook" type="file" accept=".csv,.xlsx,.xls" style="width:100%;">
+              </div>
+              <div>
+                <label class="field-label" for="reload-dictionary-file">Data Dictionary (.csv / .xlsx)</label>
+                <input id="reload-dictionary-file" name="dictionary" type="file" accept=".csv,.xlsx,.xls" style="width:100%;">
+              </div>
+            </div>
+            <div class="modal-actions">
+              <button type="submit" class="button primary">Upload &amp; Apply</button>
+            </div>
+          </form>
+        {% endif %}
       </div>
     </div>
   </dialog>

@@ -2386,6 +2386,92 @@ class YesNoNormalizationTests(unittest.TestCase):
         for lbl in chart["variants"][0]["labels"]:
             self.assertNotIn(".", lbl, f"Unexpected decimal in integer bin label: {lbl}")
 
+    def test_male_female_and_case_variants_collapse(self):
+        import pandas as pd
+        from app import _build_text_chart
+
+        sex_vals = pd.Series(["f", "F", "female", "Female", "m", "M", "male", "MALE"])
+        pids = pd.Series([f"P{i}" for i in range(len(sex_vals))])
+        sex_chart = _build_text_chart("sex", sex_vals, pids)
+        sex_labels = sex_chart["variants"][0]["labels"]
+        sex_counts = sex_chart["variants"][0]["values"]
+        self.assertEqual(dict(zip(sex_labels, sex_counts)), {"Female": 4, "Male": 4})
+
+        other_vals = pd.Series(["Normal", "normal", "NORMAL", "Abnormal"])
+        other_pids = pd.Series(["P1", "P2", "P3", "P4"])
+        other_chart = _build_text_chart("finding", other_vals, other_pids)
+        other_labels = other_chart["variants"][0]["labels"]
+        other_counts = other_chart["variants"][0]["values"]
+        self.assertEqual(len(other_labels), 2)
+        self.assertEqual(sorted(other_counts), [1, 3])
+
+class ReloadCodebookTests(unittest.TestCase):
+    """Verify deleting old codebook/dictionary is required before uploading a new one."""
+
+    def setUp(self):
+        from app import app, db
+        self.app = app
+        self.db = db
+        app.config["TESTING"] = True
+        app.config["SQLALCHEMY_DATABASE_URI"] = "sqlite:///:memory:"
+        self.client = app.test_client()
+        with app.app_context():
+            db.create_all()
+
+    def tearDown(self):
+        with self.app.app_context():
+            self.db.session.remove()
+            self.db.drop_all()
+
+    def test_reload_codebook_requires_delete_before_upload(self):
+        with self.app.test_client() as client:
+            data_csv = b"pid,sex\nP1,1\nP2,2\n"
+            cb1_csv = b"list_name,name,label::English\nsex,1,Male\nsex,2,Female\n"
+            cb2_csv = b"list_name,name,label::English\nsex,1,Man\nsex,2,Woman\n"
+
+            res = client.post(
+                "/upload",
+                data={
+                    "study_name": "Reload CB Study",
+                    "file": (io.BytesIO(data_csv), "data.csv"),
+                    "codebook": (io.BytesIO(cb1_csv), "cb1.csv"),
+                },
+                content_type="multipart/form-data",
+                follow_redirects=True,
+            )
+            self.assertEqual(res.status_code, 200)
+
+            with self.app.app_context():
+                ds = StudyDataset.query.filter_by(study_name="Reload CB Study").first()
+                ds_id = ds.id
+
+            # Attempting to upload without deleting first is blocked
+            res_blocked = client.post(
+                f"/studies/{ds_id}/reload-codebook",
+                data={"action": "upload", "codebook": (io.BytesIO(cb2_csv), "cb2.csv")},
+                content_type="multipart/form-data",
+                follow_redirects=True,
+            )
+            self.assertIn(b"Delete the existing codebook/dictionary first", res_blocked.data)
+
+            # Delete old codebook first
+            res_del = client.post(
+                f"/studies/{ds_id}/reload-codebook",
+                data={"action": "delete"},
+                follow_redirects=True,
+            )
+            self.assertIn(b"Deleted the old codebook/dictionary", res_del.data)
+
+            # Now uploading new codebook succeeds
+            res_ok = client.post(
+                f"/studies/{ds_id}/reload-codebook",
+                data={"action": "upload", "codebook": (io.BytesIO(cb2_csv), "cb2.csv")},
+                content_type="multipart/form-data",
+                follow_redirects=True,
+            )
+            self.assertIn(b"cb2.csv", res_ok.data)
+            self.assertIn(b"Man", res_ok.data)
+
 
 if __name__ == "__main__":
     unittest.main()

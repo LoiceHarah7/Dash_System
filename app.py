@@ -45,7 +45,7 @@ db = SQLAlchemy(app)
 # Schema version for StudyDataset.charts_cache.
 # Bump this number whenever chart-building, grouping, or caching structures change
 # so stale cached entries are automatically invalidated and rebuilt on next load.
-_SCHEMA_VERSION = 5  # bumped: integer-aligned histogram bins for whole-number numeric columns
+_SCHEMA_VERSION = 6  # bumped: normalize male/female and case-only text variants
 
 # Maximum rows included in dashboard data preview payload to prevent DOM bloating
 PREVIEW_ROW_LIMIT = 200
@@ -1602,26 +1602,45 @@ def _build_date_chart_from_datetimes(column, date_values, row_pids, description=
 
 
 def _normalize_yes_no_aliases(series):
-    """Normalize Y/YES/N/NO variants to a consistent casing if the column
-    only contains these types of values.
+    """Normalize Y/YES/N/NO, M/MALE/F/FEMALE, and case-only text variants.
+
+    - Strict yes/no columns normalize to "Yes" / "No".
+    - Strict male/female columns normalize to "Male" / "Female".
+    - Other text columns merge values differing only by casing/whitespace into
+      the most frequent casing so "normal" and "Normal" share one bar.
     """
     if series.empty:
         return series
 
-    s_lower = series.astype(str).str.strip().str.lower()
+    s_stripped = series.astype(str).str.strip()
+    s_lower = s_stripped.str.lower()
     unique_vals = set(s_lower.dropna().unique())
+    if not unique_vals:
+        return series
 
     yes_variants = {"y", "yes", "true"}
     no_variants = {"n", "no", "false"}
-    allowed_values = yes_variants | no_variants
+    if unique_vals.issubset(yes_variants | no_variants):
+        normalized = series.copy()
+        normalized[s_lower.isin(yes_variants)] = "Yes"
+        normalized[s_lower.isin(no_variants)] = "No"
+        return normalized
 
-    if not unique_vals or not unique_vals.issubset(allowed_values):
-        return series
+    male_variants = {"m", "male"}
+    female_variants = {"f", "female"}
+    if unique_vals.issubset(male_variants | female_variants):
+        normalized = series.copy()
+        normalized[s_lower.isin(male_variants)] = "Male"
+        normalized[s_lower.isin(female_variants)] = "Female"
+        return normalized
 
-    normalized = series.copy()
-    normalized[s_lower.isin(yes_variants)] = "Yes"
-    normalized[s_lower.isin(no_variants)] = "No"
-    return normalized
+    counts_by_stripped = s_stripped.value_counts()
+    canonical_map = {}
+    for val in counts_by_stripped.index:
+        key = val.casefold()
+        if key not in canonical_map:
+            canonical_map[key] = val
+    return s_stripped.map(lambda v: canonical_map.get(v.casefold(), v))
 
 
 def _build_text_chart(column, values, row_pids, description=""):
@@ -2656,6 +2675,78 @@ def index():
     return render_template("index.html", datasets=datasets)
 
 
+def _parse_and_merge_reference_files(codebook_file, dictionary_file, frame):
+    """Parse and merge uploaded codebook and/or data dictionary files against *frame*."""
+    codebook_parsed = None
+    dictionary_parsed = None
+
+    if codebook_file is not None and codebook_file.filename:
+        codebook_parsed = parse_codebook(codebook_file, frame)
+
+    if dictionary_file is not None and dictionary_file.filename:
+        dictionary_parsed = parse_codebook(dictionary_file, frame)
+
+    if not codebook_parsed and not dictionary_parsed:
+        return None
+
+    # Merge precedence:
+    #   - labels (lists, variable_lists, coded_columns): CODEBOOK wins
+    #   - forms  (variable_forms):                        DICTIONARY wins
+    merged = {
+        "lists": {},
+        "variable_lists": {},
+        "candidates": {},
+        "coded_columns": set(),
+        "warnings": [],
+        "source_columns": [],
+        "variable_forms": {},
+    }
+    for parsed in (dictionary_parsed, codebook_parsed):
+        if not parsed:
+            continue
+        merged["lists"].update(parsed.get("lists", {}))
+        merged["variable_lists"].update(parsed.get("variable_lists", {}))
+        merged["candidates"].update(parsed.get("candidates", {}))
+        merged["coded_columns"].update(parsed.get("coded_columns", []))
+        merged["warnings"].extend(parsed.get("warnings", []))
+        merged["source_columns"].extend(parsed.get("source_columns", []))
+        merged["variable_forms"].update(parsed.get("variable_forms", {}))
+
+    if dictionary_parsed:
+        merged["variable_forms"].update(dictionary_parsed.get("variable_forms", {}))
+
+    merged["coded_columns"] = sorted(merged["coded_columns"])
+    merged["warnings"] = list(dict.fromkeys(merged["warnings"]))
+    return merged
+
+
+def _trim_reference_variables(variables, valid_columns):
+    """Trim parsed codebook/dictionary mappings to *valid_columns* and return unresolved list."""
+    valid_set = set(valid_columns)
+    variables["coded_columns"] = [
+        name for name in variables["coded_columns"] if name in valid_set
+    ]
+    variables["variable_lists"] = {
+        name: list_name
+        for name, list_name in variables["variable_lists"].items()
+        if name in valid_set
+    }
+    variables["candidates"] = {
+        name: list_names
+        for name, list_names in variables["candidates"].items()
+        if name in valid_set
+    }
+    variables["variable_forms"] = {
+        name: form
+        for name, form in variables["variable_forms"].items()
+        if name in valid_set
+    }
+    return sorted(
+        set(variables["candidates"]).difference(variables["variable_lists"]),
+        key=str.casefold,
+    )
+
+
 @app.route("/upload", methods=["POST"])
 def upload():
     study_name = request.form.get("study_name", "").strip()
@@ -2712,49 +2803,8 @@ def upload():
 
         # ---------- Parse reference files (codebook and/or dictionary) ----------
         raw.columns = make_unique_headers(raw.columns)
-        codebook_parsed = None
-        dictionary_parsed = None
-
-        if codebook_file is not None and codebook_file.filename:
-            codebook_parsed = parse_codebook(codebook_file, raw)
-
-        if dictionary_file is not None and dictionary_file.filename:
-            dictionary_parsed = parse_codebook(dictionary_file, raw)
-
-        if codebook_parsed or dictionary_parsed:
-            # Merge precedence:
-            #   - labels (lists, variable_lists, coded_columns): CODEBOOK wins
-            #   - forms  (variable_forms):                        DICTIONARY wins
-            # Apply dictionary first, then codebook, so codebook overwrites labels.
-            merged = {
-                "lists": {},
-                "variable_lists": {},
-                "candidates": {},
-                "coded_columns": set(),
-                "warnings": [],
-                "source_columns": [],
-                "variable_forms": {},
-            }
-            for parsed in (dictionary_parsed, codebook_parsed):
-                if not parsed:
-                    continue
-                merged["lists"].update(parsed.get("lists", {}))
-                merged["variable_lists"].update(parsed.get("variable_lists", {}))
-                merged["candidates"].update(parsed.get("candidates", {}))
-                merged["coded_columns"].update(parsed.get("coded_columns", []))
-                merged["warnings"].extend(parsed.get("warnings", []))
-                merged["source_columns"].extend(parsed.get("source_columns", []))
-                merged["variable_forms"].update(parsed.get("variable_forms", {}))
-
-            # Explicit form precedence: dictionary overrides codebook for forms.
-            if dictionary_parsed:
-                merged["variable_forms"].update(
-                    dictionary_parsed.get("variable_forms", {})
-                )
-
-            merged["coded_columns"] = sorted(merged["coded_columns"])
-            merged["warnings"] = list(dict.fromkeys(merged["warnings"]))
-            variables = merged
+        variables = _parse_and_merge_reference_files(codebook_file, dictionary_file, raw)
+        if variables is not None:
             categorical_columns = set(variables["coded_columns"])
 
         # ---------- Detect primary PID column for ffill (disabled but kept) ----------
@@ -2780,31 +2830,7 @@ def upload():
 
         # ---------- Trim reference data to columns that survived cleaning ----------
         if variables is not None:
-            variables["coded_columns"] = [
-                name for name in variables["coded_columns"] if name in cleaned.columns
-            ]
-            variables["variable_lists"] = {
-                name: list_name
-                for name, list_name in variables["variable_lists"].items()
-                if name in cleaned.columns
-            }
-            variables["candidates"] = {
-                name: list_names
-                for name, list_names in variables["candidates"].items()
-                if name in cleaned.columns
-            }
-            variables["variable_forms"] = {
-                name: form
-                for name, form in variables["variable_forms"].items()
-                if name in cleaned.columns
-            }
-
-            unresolved = sorted(
-                set(variables["candidates"]).difference(
-                    variables["variable_lists"]
-                ),
-                key=str.casefold,
-            )
+            unresolved = _trim_reference_variables(variables, cleaned.columns)
 
             # Store under whichever filename was uploaded (for the report).
             if codebook_file is not None and codebook_file.filename:
@@ -3559,6 +3585,113 @@ def save_codebook_mapping(dataset_id):
         app.logger.exception("Could not save response-list mapping")
         abort(500, "The response-list mapping could not be saved.")
     flash(f"Response labels for {column} are now mapped to {list_name}.", "success")
+    return redirect(url_for("dashboard", dataset_id=dataset.id))
+
+
+@app.route("/studies/<int:dataset_id>/reload-codebook", methods=["POST"])
+def reload_codebook(dataset_id):
+    """Delete or upload a codebook/data dictionary for an existing study."""
+    dataset = db.session.get(StudyDataset, dataset_id)
+    if dataset is None:
+        abort(404)
+
+    action = (request.form.get("action") or "upload").strip().lower()
+    existing = db.session.get(StudyCodebook, dataset_id)
+
+    if action == "delete":
+        if existing is None:
+            flash("No codebook or data dictionary is currently attached.", "info")
+            return redirect(url_for("dashboard", dataset_id=dataset.id))
+        try:
+            db.session.delete(existing)
+            _invalidate_charts_cache(dataset)
+            db.session.commit()
+            flash(
+                "Deleted the old codebook/dictionary. You can now upload a new one.",
+                "success",
+            )
+        except SQLAlchemyError:
+            db.session.rollback()
+            app.logger.exception("Could not delete codebook for dataset %s", dataset_id)
+            flash("Could not delete the existing codebook/dictionary.", "error")
+        return redirect(url_for("dashboard", dataset_id=dataset.id))
+
+    if existing is not None:
+        flash(
+            "Delete the existing codebook/dictionary first before uploading a new one.",
+            "error",
+        )
+        return redirect(url_for("dashboard", dataset_id=dataset.id))
+
+    codebook_file = request.files.get("codebook")
+    dictionary_file = request.files.get("dictionary")
+    has_cb = codebook_file is not None and bool(codebook_file.filename)
+    has_dict = dictionary_file is not None and bool(dictionary_file.filename)
+    if not has_cb and not has_dict:
+        flash("Choose a codebook and/or data dictionary file to upload.", "error")
+        return redirect(url_for("dashboard", dataset_id=dataset.id))
+
+    try:
+        frame = pd.DataFrame.from_records(dataset.records, columns=dataset.column_names)
+        variables = _parse_and_merge_reference_files(codebook_file, dictionary_file, frame)
+        if variables is None:
+            flash("Could not parse the uploaded codebook or data dictionary.", "error")
+            return redirect(url_for("dashboard", dataset_id=dataset.id))
+
+        unresolved = _trim_reference_variables(variables, dataset.column_names)
+        ref_filename = (
+            os.path.basename(codebook_file.filename)
+            if has_cb
+            else os.path.basename(dictionary_file.filename)
+        )
+
+        if dataset.saved_path and os.path.isdir(dataset.saved_path):
+            try:
+                if has_cb:
+                    codebook_file.seek(0)
+                    cb_path = os.path.join(
+                        dataset.saved_path, f"codebook_{os.path.basename(codebook_file.filename)}"
+                    )
+                    with open(cb_path, "wb") as f_out:
+                        f_out.write(codebook_file.read())
+                if has_dict:
+                    dictionary_file.seek(0)
+                    dict_path = os.path.join(
+                        dataset.saved_path, f"dictionary_{os.path.basename(dictionary_file.filename)}"
+                    )
+                    with open(dict_path, "wb") as f_out:
+                        f_out.write(dictionary_file.read())
+            except Exception:
+                app.logger.warning("Could not save reloaded reference file to %s", dataset.saved_path)
+
+        db.session.add(
+            StudyCodebook(
+                dataset_id=dataset.id,
+                filename=ref_filename,
+                variables=variables,
+                unmatched_variables=unresolved,
+            )
+        )
+        _invalidate_charts_cache(dataset)
+        db.session.commit()
+        flash(f"Loaded new codebook/dictionary ({ref_filename}) and rebuilt charts.", "success")
+    except (
+        ValueError,
+        UnicodeDecodeError,
+        BadZipFile,
+        InvalidFileException,
+        XLRDError,
+        OSError,
+        pd.errors.ParserError,
+        pd.errors.EmptyDataError,
+    ) as error:
+        db.session.rollback()
+        flash(str(error), "error")
+    except SQLAlchemyError:
+        db.session.rollback()
+        app.logger.exception("Could not reload codebook for dataset %s", dataset_id)
+        flash("Could not save the new codebook/dictionary.", "error")
+
     return redirect(url_for("dashboard", dataset_id=dataset.id))
 
 
