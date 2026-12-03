@@ -3086,14 +3086,29 @@ def category_pids(dataset_id):
     category_index = request.form.get("category_index", type=int)
     chart_name = request.form.get("chart_name")
     category_label = request.form.get("category_label")
+    mode = (request.form.get("mode") or "").strip().lower()
+
+    def _missing_from_var_pids(pids_list_for_var, all_pids):
+        filled_set = {
+            str(p).strip().casefold()
+            for cat_pids in (pids_list_for_var or [])
+            for p in (cat_pids or [])
+        }
+        return [
+            p for p in (all_pids or [])
+            if str(p).strip().casefold() not in filled_set
+        ]
 
     # 1. Try reading from charts_cache['pids_index']
     cache = dataset.charts_cache
     if cache and isinstance(cache, dict):
         pids_index = cache.get("pids_index", {})
+        all_pids_cached = cache.get("all_dataset_pids", [])
         if chart_name and chart_name in pids_index:
             var_map = pids_index[chart_name]
             pids_list_for_var = var_map.get(str(variant_index)) or var_map.get(variant_index)
+            if mode == "missing" and pids_list_for_var is not None:
+                return jsonify({"pids": _missing_from_var_pids(pids_list_for_var, all_pids_cached)})
             if pids_list_for_var and category_index is not None and 0 <= category_index < len(pids_list_for_var):
                 return jsonify({"pids": pids_list_for_var[category_index]})
 
@@ -3104,6 +3119,8 @@ def category_pids(dataset_id):
             if c_name and c_name in pids_index:
                 var_map = pids_index[c_name]
                 pids_list_for_var = var_map.get(str(variant_index)) or var_map.get(variant_index)
+                if mode == "missing" and pids_list_for_var is not None:
+                    return jsonify({"pids": _missing_from_var_pids(pids_list_for_var, all_pids_cached)})
                 if pids_list_for_var and category_index is not None and 0 <= category_index < len(pids_list_for_var):
                     return jsonify({"pids": pids_list_for_var[category_index]})
 
@@ -3111,7 +3128,7 @@ def category_pids(dataset_id):
     codebook = db.session.get(StudyCodebook, dataset.id)
     codebook_data = codebook.variables if codebook else None
     count_once_columns = get_count_once_columns(dataset.id)
-    computed_charts, _, _ = dashboard_data(
+    computed_charts, _, computed_all_pids = dashboard_data(
         dataset, codebook_data, count_once_columns=count_once_columns
     )
 
@@ -3128,6 +3145,8 @@ def category_pids(dataset_id):
         if 0 <= variant_index < len(target_chart["variants"]):
             variant = target_chart["variants"][variant_index]
             pids_arr = variant.get("pids") or []
+            if mode == "missing":
+                return jsonify({"pids": _missing_from_var_pids(pids_arr, computed_all_pids)})
             if category_index is not None and 0 <= category_index < len(pids_arr):
                 return jsonify({"pids": pids_arr[category_index]})
             if category_label:

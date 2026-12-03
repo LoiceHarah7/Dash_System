@@ -4278,7 +4278,23 @@ tbody tr:last-child td {
     font-size: 0.85rem;
     font-weight: 600;
     color: var(--ink, #334155);
-    text-align: right;
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+
+.chart-missing-pids-btn {
+    padding: 2px 8px;
+    font-size: 0.78rem;
+    background: #fef3c7;
+    border-color: #fcd34d;
+    color: #92400e;
+}
+
+.chart-missing-pids-btn:hover {
+    background: #fde68a;
 }
 
 .form-title::before {

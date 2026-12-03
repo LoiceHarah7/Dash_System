@@ -2523,6 +2523,14 @@ class ReloadCodebookTests(unittest.TestCase):
             self.assertEqual(res_pids.status_code, 200)
             self.assertEqual(res_pids.get_json()["pids"], ["ESD-01-0001"])
 
+            # Verify mode=missing returns PIDs without a value in that column
+            res_missing = client.post(
+                f"/studies/{ds_id}/category-pids",
+                data={"chart_name": chart_name, "variant_index": 0, "mode": "missing"},
+            )
+            self.assertEqual(res_missing.status_code, 200)
+            self.assertEqual(res_missing.get_json()["pids"], [])
+
             # Disable Count once per PID -> returns to 2
             res_off = client.post(
                 f"/studies/{ds_id}/count-once",

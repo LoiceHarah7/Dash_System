@@ -392,7 +392,27 @@ function renderChart(chartIndex, variantIndex, targetHost = null) {
       if (!isFiltered && hasMoreThan10 && !showAll && shownTotal !== totalFilled) {
         text += ` · ${shownTotal.toLocaleString()} shown in top 10`;
       }
-      footer.textContent = text;
+      const textSpan = document.createElement("span");
+      textSpan.textContent = text;
+      footer.appendChild(textSpan);
+      const missingCount = totalPids > 0 ? Math.max(0, totalPids - totalFilled) : 0;
+      if (missingCount > 0) {
+        const missingBtn = document.createElement("button");
+        missingBtn.type = "button";
+        missingBtn.className = "button small chart-missing-pids-btn";
+        missingBtn.textContent = `View missing (${missingCount.toLocaleString()})`;
+        missingBtn.title = "View PIDs that do not have a value in this column";
+        missingBtn.addEventListener("click", async () => {
+          missingBtn.disabled = true;
+          try {
+            const missingPids = await fetchMissingColumnPids(chartIndex, variantIndex, chart.name);
+            showPidsModal(chart.name, "Missing / Unfilled", missingPids);
+          } finally {
+            missingBtn.disabled = false;
+          }
+        });
+        footer.appendChild(missingBtn);
+      }
       host.insertAdjacentElement("afterend", footer);
     }
   });
@@ -836,6 +856,30 @@ applyCategoryDimension();
 
 /* ---------- PID viewer modal ---------- */
 
+async function fetchMissingColumnPids(chartIndex, variantIndex, chartName) {
+  const meta = document.getElementById("dataset-meta");
+  const datasetId = meta?.dataset?.datasetId;
+  if (!datasetId) return [];
+  try {
+    const formData = new FormData();
+    formData.append("mode", "missing");
+    if (chartIndex !== null && chartIndex !== undefined) formData.append("chart_index", chartIndex);
+    if (variantIndex !== null && variantIndex !== undefined) formData.append("variant_index", variantIndex);
+    if (chartName) formData.append("chart_name", chartName);
+
+    const resp = await fetch(`/studies/${datasetId}/category-pids`, {
+      method: "POST",
+      body: formData,
+    });
+    if (!resp.ok) return [];
+    const data = await resp.json();
+    return Array.isArray(data.pids) ? data.pids : [];
+  } catch (err) {
+    console.warn("Could not fetch missing column PIDs:", err);
+    return [];
+  }
+}
+
 async function fetchCategoryPids(chartIndex, variantIndex, categoryIndex, chartName, categoryLabel) {
   const meta = document.getElementById("dataset-meta");
   const datasetId = meta?.dataset?.datasetId;
@@ -1000,12 +1044,43 @@ async function showPidsModal(chartName, categoryLabel, pidsList, context = null)
   }
 
   if (copyBtn) {
-    copyBtn.onclick = () => {
-      navigator.clipboard.writeText(activeList.join("\n")).then(() => {
-        const original = copyBtn.textContent;
-        copyBtn.textContent = "\u2713 Copied!";
-        setTimeout(() => { copyBtn.textContent = original; }, 2000);
-      }).catch(() => {});
+    copyBtn.onclick = async () => {
+      const curSearch = document.getElementById("pid-modal-search");
+      const q = (curSearch?.value || "").trim().toLowerCase();
+      const listToCopy = q
+        ? activeList.filter((p) => String(p).toLowerCase().includes(q))
+        : activeList;
+      const textToCopy = listToCopy.join("\n");
+
+      let copied = false;
+      if (navigator.clipboard && window.isSecureContext) {
+        try {
+          await navigator.clipboard.writeText(textToCopy);
+          copied = true;
+        } catch (_) {
+          copied = false;
+        }
+      }
+      if (!copied) {
+        const ta = document.createElement("textarea");
+        ta.value = textToCopy;
+        ta.setAttribute("readonly", "");
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        modal.appendChild(ta);
+        ta.focus();
+        ta.select();
+        try {
+          copied = document.execCommand("copy");
+        } catch (_) {
+          copied = false;
+        }
+        ta.remove();
+      }
+
+      const original = copyBtn.textContent;
+      copyBtn.textContent = copied ? "\u2713 Copied!" : "Copy failed";
+      setTimeout(() => { copyBtn.textContent = original; }, 2000);
     };
   }
 }
