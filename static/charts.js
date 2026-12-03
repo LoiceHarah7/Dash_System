@@ -379,20 +379,20 @@ function renderChart(chartIndex, variantIndex, targetHost = null) {
     const existingFooter = host.parentElement?.querySelector(".chart-total-footer");
     if (existingFooter) existingFooter.remove();
     if (variant.type !== "box") {
-      const countSource =
-        filterIndex !== undefined && filterIndex !== "all"
-          ? variant.values
-          : rawVariant.values;
+      const isFiltered = filterIndex !== undefined && filterIndex !== "all";
+      const countSource = isFiltered ? variant.values : rawVariant.values;
       const totalFilled = (countSource || []).reduce((sum, v) => sum + (Number(v) || 0), 0);
+      const shownTotal = (variant.values || []).reduce((sum, v) => sum + (Number(v) || 0), 0);
       const totalPids = Array.isArray(allDatasetPids) && allDatasetPids.length > 0 ? allDatasetPids.length : 0;
       const footer = document.createElement("div");
       footer.className = "chart-total-footer";
-      if (totalPids > 0) {
-        const pct = ((totalFilled / totalPids) * 100).toFixed(1);
-        footer.textContent = `Total: ${totalFilled.toLocaleString()} / ${totalPids.toLocaleString()} (${pct}%)`;
-      } else {
-        footer.textContent = `Total: ${totalFilled.toLocaleString()}`;
+      let text = totalPids > 0
+        ? `Total: ${totalFilled.toLocaleString()} / ${totalPids.toLocaleString()} (${((totalFilled / totalPids) * 100).toFixed(1)}%)`
+        : `Total: ${totalFilled.toLocaleString()}`;
+      if (!isFiltered && hasMoreThan10 && !showAll && shownTotal !== totalFilled) {
+        text += ` · ${shownTotal.toLocaleString()} shown in top 10`;
       }
+      footer.textContent = text;
       host.insertAdjacentElement("afterend", footer);
     }
   });
