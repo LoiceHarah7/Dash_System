@@ -4271,6 +4271,16 @@ tbody tr:last-child td {
     font-weight: 600;
 }
 
+.chart-total-footer {
+    margin-top: 8px;
+    padding-top: 6px;
+    border-top: 1px dashed var(--line, #e2e8f0);
+    font-size: 0.85rem;
+    font-weight: 600;
+    color: var(--ink, #334155);
+    text-align: right;
+}
+
 .form-title::before {
     content: "📋";
     font-size: 1.1rem;

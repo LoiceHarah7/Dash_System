@@ -374,6 +374,27 @@ function renderChart(chartIndex, variantIndex, targetHost = null) {
     } else {
       drawHorizontalBars(svg, variant.labels, variant.values, variant.pids, chartIndex, variantIndex, chart.name);
     }
+
+    // Add total count and percentage footer at the bottom of each chart
+    const existingFooter = host.parentElement?.querySelector(".chart-total-footer");
+    if (existingFooter) existingFooter.remove();
+    if (variant.type !== "box") {
+      const countSource =
+        filterIndex !== undefined && filterIndex !== "all"
+          ? variant.values
+          : rawVariant.values;
+      const totalFilled = (countSource || []).reduce((sum, v) => sum + (Number(v) || 0), 0);
+      const totalPids = Array.isArray(allDatasetPids) && allDatasetPids.length > 0 ? allDatasetPids.length : 0;
+      const footer = document.createElement("div");
+      footer.className = "chart-total-footer";
+      if (totalPids > 0) {
+        const pct = ((totalFilled / totalPids) * 100).toFixed(1);
+        footer.textContent = `Total: ${totalFilled.toLocaleString()} / ${totalPids.toLocaleString()} (${pct}%)`;
+      } else {
+        footer.textContent = `Total: ${totalFilled.toLocaleString()}`;
+      }
+      host.insertAdjacentElement("afterend", footer);
+    }
   });
 }
 
