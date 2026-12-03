@@ -985,10 +985,9 @@ class StudyDashTests(unittest.TestCase):
         )
 
         self.assertEqual(response.status_code, 200)
-        self.assertIn(b'<details class="related-chart-group">', response.data)
+        self.assertIn(b'<details class="related-chart-group" open>', response.data)
         self.assertIn(b"Response list: yes_no", response.data)
         self.assertIn(b"2 related fields", response.data)
-        self.assertNotIn(b'<details class="related-chart-group" open', response.data)
         self.assertIn(b"<h3>first_choice</h3>", response.data)
         self.assertIn(b"<h3>second_choice</h3>", response.data)
 

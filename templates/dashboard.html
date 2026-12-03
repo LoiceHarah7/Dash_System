@@ -936,7 +936,7 @@
         <div class="chart-grid">
           {% for section in chart_sections %}
             {% if section.related %}
-              <details class="related-chart-group">
+              <details class="related-chart-group" open>
                 <summary class="related-chart-toggle">
                   <span>{{ section.title }}</span>
                   <span class="related-chart-count">{{ section.charts|length }} related fields</span>
@@ -966,7 +966,7 @@
           <div class="chart-grid form-section-body">
             {% for section in form_info.charts %}
               {% if section.related %}
-                <details class="related-chart-group">
+                <details class="related-chart-group" open>
                   <summary class="related-chart-toggle">
                     <span>{{ section.title }}</span>
                     <span class="related-chart-count">{{ section.charts|length }} related fields</span>
