@@ -45,7 +45,7 @@ db = SQLAlchemy(app)
 # Schema version for StudyDataset.charts_cache.
 # Bump this number whenever chart-building, grouping, or caching structures change
 # so stale cached entries are automatically invalidated and rebuilt on next load.
-_SCHEMA_VERSION = 9  # bumped: count_once dedupes on true PID column and normalized values
+_SCHEMA_VERSION = 10  # bumped: chart PIDs use true PID column instead of composite clean key
 
 # Maximum rows included in dashboard data preview payload to prevent DOM bloating
 PREVIEW_ROW_LIMIT = 200
@@ -2049,15 +2049,18 @@ def dashboard_data(dataset, codebook=None, count_once_columns=None):
     candidates = codebook.get("candidates", {})
     coded_columns = set(codebook.get("coded_columns", []))
     id_columns = get_dataset_id_columns(dataset)
-    row_pids = extract_row_pids(frame, id_columns)
+    fallback_row_pids = extract_row_pids(frame, id_columns)
     chosen_count_pid = getattr(dataset, "count_once_pid_column", None)
     if chosen_count_pid and chosen_count_pid in frame.columns:
         count_pids = extract_row_pids(frame, [chosen_count_pid])
     else:
         true_pid_cols = detect_pid_columns(frame.columns)
         count_pids = (
-            extract_row_pids(frame, [true_pid_cols[0]]) if true_pid_cols else row_pids
+            extract_row_pids(frame, [true_pid_cols[0]]) if true_pid_cols else fallback_row_pids
         )
+    # Use the true PID column for chart PID popups & all_dataset_pids (never the
+    # composite duplicate-detection key like PID / Slide_ID).
+    row_pids = count_pids
     charts = []
 
     if not has_codebook:
@@ -2398,7 +2401,7 @@ def dashboard_data(dataset, codebook=None, count_once_columns=None):
         {key: (None if pd.isna(value) else value) for key, value in row.items()}
         for row in dataset.records[:PREVIEW_ROW_LIMIT]
     ]
-    all_dataset_pids = row_pids.tolist()
+    all_dataset_pids = list(dict.fromkeys(row_pids.tolist()))
     return charts, preview, all_dataset_pids
 
 

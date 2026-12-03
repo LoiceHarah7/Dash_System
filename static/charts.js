@@ -911,7 +911,9 @@ async function showPidsModal(chartName, categoryLabel, pidsList, context = null)
   function makeChip(pid) {
     const chip = document.createElement("span");
     chip.className = "pid-chip pid-chip-clickable";
-    chip.textContent = pid;
+    chip.textContent = (!showingExcluded && categoryLabel && chartName !== "Cross-Column Completeness")
+      ? `${pid} · ${categoryLabel}`
+      : pid;
     chip.title = `Click to navigate to ${pid} in the dataset`;
     chip.setAttribute("role", "button");
     chip.tabIndex = 0;
